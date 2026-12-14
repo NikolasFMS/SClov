@@ -12,7 +12,7 @@ const SCOPE_SLUG =
     .replace(/^_+|_+$/g, "") || "root";
 
 const CACHE_PREFIX = `udachnye-slova-so-clover-${SCOPE_SLUG}-`;
-const CACHE_NAME = `${CACHE_PREFIX}v4`;
+const CACHE_NAME = `${CACHE_PREFIX}v5`;
 
 const STATIC_CORE_FILES = [
   "./",

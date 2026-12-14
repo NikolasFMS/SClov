@@ -628,78 +628,96 @@ main.app-main {
   font-variant-numeric: tabular-nums;
 }
 
-/* 3 Quick-Config Cards */
-.home-config-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  width: 100%;
+.home-stage--minimal {
+  justify-content: center;
+  align-items: center;
+  gap: 28px;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
 
-.config-tile {
-  background: var(--bg-panel);
-  border: 1px solid var(--border-panel);
-  border-radius: var(--radius-lg);
-  padding: 12px 14px;
-  text-align: left;
-  cursor: pointer;
+.home-hero--minimal {
+  gap: 8px;
+}
+
+.home-emblem-wrap--lg {
+  width: clamp(92px, 15dvh, 120px);
+  height: clamp(92px, 15dvh, 120px);
+  border-radius: 28px;
+}
+
+.home-actions-stack {
+  width: 100%;
+  max-width: 380px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  box-shadow: var(--shadow-card);
-  transition: transform 0.15s var(--ease-snappy), border-color 0.15s ease, background-color 0.15s ease;
+  gap: 12px;
 }
 
-.config-tile:hover {
-  background: var(--bg-surface);
-  border-color: var(--border-green-soft);
+.continue-match-row {
+  width: 100%;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  animation: cardPlacePop 0.3s var(--ease-spring) both;
 }
 
-.config-tile:active {
-  transform: scale(0.97);
-}
-
-.config-tile--wide {
-  grid-column: span 2;
-}
-
-.config-tile-top {
+.btn-continue-match {
+  flex: 1;
+  min-width: 0;
+  min-height: 60px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1.5px solid var(--border-green-bright);
+  background: var(--bg-active-soft);
+  color: var(--text-strong);
+  cursor: pointer;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 12px;
+  text-align: left;
+  box-shadow: var(--shadow-card);
+  transition: transform 0.14s var(--ease-snappy), background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.config-tile-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text-muted);
+.btn-continue-match:hover {
+  background: var(--bg-surface-hover);
 }
 
-.tile-chevron {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: var(--text-dim);
-  stroke-width: 2.3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.btn-continue-match:active {
+  transform: scale(0.98);
+}
+
+.btn-continue-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.config-tile-value {
-  font-family: var(--font-display);
-  font-size: 16px;
-  font-weight: 800;
-  color: var(--text-strong);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.btn-continue-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
-.config-tile-sub {
+.btn-continue-title {
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--text-strong);
+  line-height: 1.2;
+}
+
+.btn-continue-meta {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-green);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -707,71 +725,26 @@ main.app-main {
   text-overflow: ellipsis;
 }
 
-.config-tile-row-bottom {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.home-secondary-row {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 10px;
-}
-
-.btn-soft-tile {
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 14px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-alt);
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 700;
+.btn-delete-saved {
+  flex: 0 0 54px;
+  min-height: 60px;
+  border-radius: 16px;
+  border: 1px solid var(--border-danger-soft);
+  background: var(--bg-danger-soft);
+  color: var(--text-danger);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  white-space: nowrap;
-  transition: transform 0.14s var(--ease-snappy), background-color 0.15s ease, color 0.15s ease;
+  transition: transform 0.14s var(--ease-snappy), background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.btn-soft-tile:hover {
-  background: var(--bg-surface-hover);
-  color: var(--text-strong);
+.btn-delete-saved:hover {
+  border-color: var(--text-danger);
 }
 
-.btn-soft-tile:active {
-  transform: scale(0.97);
-}
-
-.home-install-strip {
-  width: 100%;
-  min-height: 42px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  border: 1px dashed var(--border-green-soft);
-  background: var(--bg-active-soft);
-  color: var(--text-green);
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  transition: transform 0.14s var(--ease-snappy), background-color 0.15s ease;
-}
-
-.home-install-strip:active {
-  transform: scale(0.98);
-}
-
-.home-install-icon {
-  display: inline-flex;
-  align-items: center;
+.btn-delete-saved:active {
+  transform: scale(0.94);
 }
 
 /* ==========================================================================
@@ -1298,22 +1271,37 @@ main.app-main {
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: 13px;
-  padding: 10px 12px;
-  min-height: 46px;
-  cursor: pointer;
-  text-align: left;
-  color: var(--text-main);
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
   flex-shrink: 0;
-  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s var(--ease-snappy);
-}
-
-.deck-choice-card:active {
-  transform: scale(0.985);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .deck-choice-card.active {
   background: var(--bg-active-soft);
   border-color: var(--border-green-bright);
+}
+
+.deck-select-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  transition: transform 0.12s var(--ease-snappy);
+}
+
+.deck-select-btn:active {
+  transform: scale(0.99);
 }
 
 .deck-choice-header {
@@ -1351,6 +1339,14 @@ main.app-main {
   border-color: #22c55e;
 }
 
+.deck-name-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
 .deck-name-text {
   font-size: 13.5px;
   font-weight: 700;
@@ -1361,15 +1357,55 @@ main.app-main {
 }
 
 .deck-meta-count {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .deck-choice-card.active .deck-meta-count {
   color: var(--text-green);
+}
+
+.deck-progress-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.deck-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-amber);
+  transition: width 0.25s ease;
+}
+
+.btn-deck-single-reset {
+  flex: 0 0 42px;
+  border: none;
+  border-left: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-amber);
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, transform 0.12s var(--ease-snappy);
+}
+
+.btn-deck-single-reset:hover {
+  background: var(--bg-amber-soft);
+}
+
+.btn-deck-single-reset:active {
+  transform: scale(0.92);
 }
 
 .deck-memory-bar {

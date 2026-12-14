@@ -5,7 +5,13 @@
  */
 import { state, saveState, getT } from "../state.js";
 import { renderCloverBoard } from "../components/boardRenderer.js";
-import { getBoardEdgePairs, generateRoundCards, getEffectiveDistractorCount, shuffle } from "../gameLogic.js";
+import {
+  getBoardEdgePairs,
+  generateRoundCards,
+  commitRoundUsedWords,
+  getEffectiveDistractorCount,
+  shuffle
+} from "../gameLogic.js";
 import { sounds } from "../audio.js";
 import { haptics } from "../haptics.js";
 import { sandTimer } from "../timer.js";
@@ -284,7 +290,7 @@ export function stepClueEditor(delta = 1) {
   }
 }
 
-export function rerollLeaderCards() {
+export function rerollLeaderCards(onAutoReset) {
   const round = state.activeRound;
   if (!round) return;
 
@@ -295,23 +301,42 @@ export function rerollLeaderCards() {
     closeClueEditor();
   }
 
+  // Avoid immediately showing the exact cards just rerolled (without marking them used!)
+  const prevIds = [];
+  if (Array.isArray(round.secretBoard)) {
+    round.secretBoard.forEach((s) => {
+      if (s && s.card && s.card.id) prevIds.push(s.card.id);
+    });
+  }
+  if (Array.isArray(round.fakeCards)) {
+    round.fakeCards.forEach((fc) => {
+      if (fc && fc.id) prevIds.push(fc.id);
+    });
+  }
+
   const distractorCount =
     typeof round.distractorCount === "number"
       ? round.distractorCount
       : getEffectiveDistractorCount(state, round.gameMode);
-  const { cloverCards, fakeCards, fakeCard } = generateRoundCards(state, distractorCount);
+  const { cloverSlots, fakeCards, fakeCard, didAutoResetDecks } = generateRoundCards(
+    state,
+    distractorCount,
+    { excludeCardIds: prevIds }
+  );
 
-  round.secretBoard = cloverCards.map((card) => ({
-    card,
-    rotation: Math.floor(Math.random() * 4)
-  }));
+  round.secretBoard = cloverSlots;
   round.distractorCount = distractorCount;
   round.fakeCards = fakeCards;
   round.fakeCard = fakeCard;
   round.clues = { north: "", east: "", south: "", west: "" };
+  round.wordsCommitted = false;
 
   saveState();
   renderLeaderWritingScreen();
+
+  if (didAutoResetDecks && typeof onAutoReset === "function") {
+    onAutoReset();
+  }
 }
 
 export function handleLeaderCardTap(cardId) {
@@ -353,6 +378,9 @@ export function finishLeaderWriting(onComplete) {
 
   sounds.tap();
   haptics.tap();
+
+  // Permanently record ONLY the 8 outer words actually used for clues on this clover!
+  commitRoundUsedWords(state, round);
 
   // Prepare tray: 4 secret cards (random rotation) + 0..8 fake distractor cards
   const fakeList =

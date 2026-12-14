@@ -1,9 +1,34 @@
 /**
- * Mathematical Game Logic, Card Geometry & Cross-Deck Non-Repeating Word Memory
+ * Mathematical Game Logic, Card Geometry & True Played-Word Memory
+ *
+ * Tracks ONLY words that players actually used for clues (the 8 outer words on
+ * the 4 clover cards when the leader commits a turn — never inner unused words,
+ * never rerolled boards, and never distractor trap cards).
+ *
+ * On future rounds & matches:
+ * - Predefined 4-word cards with remaining unused words are AUTOMATICALLY rotated
+ *   so their unused words face the outer perimeter of their assigned clover slot.
+ * - Predefined cards whose 4 words have ALL been used are skipped completely until
+ *   the selected deck(s) are exhausted.
+ * - Word-only dictionaries draw only unused words until exhausted.
+ * - Once all selected decks are exhausted, their word memory resets automatically
+ *   so every word and card becomes available again.
  */
-import { getSelectedDecks } from "./decks.js";
+import { AVAILABLE_DECKS, getSelectedDecks } from "./decks.js";
 
 export const MAX_DISTRACTOR_CARDS = 8;
+
+// Outer physical edges exposed for clues on each of the 4 clover slots:
+// Slot 0 (TL): North(0), West(3)
+// Slot 1 (TR): North(0), East(1)
+// Slot 2 (BL): South(2), West(3)
+// Slot 3 (BR): East(1), South(2)
+export const SLOT_OUTER_EDGES = [
+  [0, 3],
+  [0, 1],
+  [2, 3],
+  [1, 2]
+];
 
 export function shuffle(array) {
   const arr = [...array];
@@ -19,10 +44,33 @@ export function shuffle(array) {
  */
 export function getEffectiveDistractorCount(state, mode = state?.gameMode) {
   const minCount = mode === "hard" ? 2 : 0;
-  const raw = typeof state?.distractorCount === "number" && Number.isInteger(state.distractorCount)
-    ? state.distractorCount
-    : (mode === "hard" ? 2 : 1);
+  const raw =
+    typeof state?.distractorCount === "number" && Number.isInteger(state.distractorCount)
+      ? state.distractorCount
+      : mode === "hard"
+        ? 2
+        : 1;
   return Math.max(minCount, Math.min(MAX_DISTRACTOR_CARDS, raw));
+}
+
+/**
+ * Returns the word index (0..3) visible at physical edge (0=N, 1=E, 2=S, 3=W)
+ * when a card is rotated clockwise by `rotation` quarters (0..3).
+ */
+export function getCardWordIndexAt(physicalEdge, rotation) {
+  return (physicalEdge - rotation + 4) % 4;
+}
+
+/**
+ * Returns the 2 word indices (0..3) exposed on the outer perimeter for a card
+ * placed in `slotIndex` (0..3) with clockwise `rotation` (0..3).
+ */
+export function getSlotOuterWordIndices(slotIndex, rotation) {
+  const edges = SLOT_OUTER_EDGES[slotIndex] || [0, 3];
+  return [
+    getCardWordIndexAt(edges[0], rotation),
+    getCardWordIndexAt(edges[1], rotation)
+  ];
 }
 
 /**
@@ -31,7 +79,7 @@ export function getEffectiveDistractorCount(state, mode = state?.gameMode) {
  */
 export function getCardWordAt(card, physicalEdge, rotation, lang = "ru") {
   if (!card) return "—";
-  const wordIndex = (physicalEdge - rotation + 4) % 4;
+  const wordIndex = getCardWordIndexAt(physicalEdge, rotation);
   const wordList = card[lang] || card.ru || card.en || [];
   return wordList[wordIndex] || "—";
 }
@@ -72,10 +120,10 @@ export function getBoardEdgePairs(slots, lang = "ru") {
 }
 
 function ensureDeckMemory(state) {
-  if (!state.usedCardIdsByDeck || typeof state.usedCardIdsByDeck !== "object") {
+  if (!state.usedCardIdsByDeck || typeof state.usedCardIdsByDeck !== "object" || Array.isArray(state.usedCardIdsByDeck)) {
     state.usedCardIdsByDeck = {};
   }
-  if (!state.usedWordsByDeck || typeof state.usedWordsByDeck !== "object") {
+  if (!state.usedWordsByDeck || typeof state.usedWordsByDeck !== "object" || Array.isArray(state.usedWordsByDeck)) {
     state.usedWordsByDeck = {};
   }
   if (!Array.isArray(state.matchUsedWords)) {
@@ -83,28 +131,108 @@ function ensureDeckMemory(state) {
   }
 }
 
-function getValidUsedCardSet(deck, state) {
-  const raw = state?.usedCardIdsByDeck?.[deck.id];
-  if (!Array.isArray(raw) || !deck.hasPredefinedCards) return new Set();
-  const validIds = new Set(deck.cards.map((c) => c.id));
+function getValidUsedWordSet(deck, state) {
   const used = new Set();
-  for (const id of raw) {
-    if (validIds.has(id)) used.add(id);
+  const max = deck.wordPairs.length;
+
+  const rawWords = state?.usedWordsByDeck?.[deck.id];
+  if (Array.isArray(rawWords)) {
+    for (const idx of rawWords) {
+      if (Number.isInteger(idx) && idx >= 0 && idx < max) {
+        used.add(idx);
+      }
+    }
   }
+
+  // Backward compatibility: if legacy usedCardIdsByDeck marked a card as fully used,
+  // treat all 4 of its word indices as used too.
+  if (deck.hasPredefinedCards) {
+    const rawCardIds = state?.usedCardIdsByDeck?.[deck.id];
+    if (Array.isArray(rawCardIds) && rawCardIds.length > 0) {
+      const legacySet = new Set(rawCardIds);
+      deck.cards.forEach((card, cardIdx) => {
+        if (legacySet.has(card.id)) {
+          const base = cardIdx * 4;
+          for (let k = 0; k < 4; k++) {
+            if (base + k < max) used.add(base + k);
+          }
+        }
+      });
+    }
+  }
+
   return used;
 }
 
-function getValidUsedWordSet(deck, state) {
-  const raw = state?.usedWordsByDeck?.[deck.id];
-  if (!Array.isArray(raw)) return new Set();
-  const max = deck.wordPairs.length;
-  const used = new Set();
-  for (const idx of raw) {
-    if (Number.isInteger(idx) && idx >= 0 && idx < max) {
-      used.add(idx);
+/**
+ * Returns the set of word positions (0..3) on a predefined card that have ALREADY been used.
+ */
+function getUsedPositionsOnCard(deck, cardIdx, usedWordSet) {
+  const base = cardIdx * 4;
+  const usedPositions = new Set();
+  for (let k = 0; k < 4; k++) {
+    if (usedWordSet.has(base + k)) {
+      usedPositions.add(k);
     }
   }
-  return used;
+  return usedPositions;
+}
+
+/**
+ * Returns how many cards in a predefined deck have ALL 4 of their words used.
+ */
+function getFullyUsedCardSet(deck, state) {
+  if (!deck.hasPredefinedCards) return new Set();
+  const usedWords = getValidUsedWordSet(deck, state);
+  const fullCards = new Set();
+
+  deck.cards.forEach((card, cardIdx) => {
+    const base = cardIdx * 4;
+    let usedCount = 0;
+    for (let k = 0; k < 4; k++) {
+      if (usedWords.has(base + k)) usedCount++;
+    }
+    if (usedCount >= 4) {
+      fullCards.add(card.id);
+    }
+  });
+
+  return fullCards;
+}
+
+/**
+ * Computes the best clockwise rotation (0..3) for placing a card in `slotIndex` (0..3)
+ * so that the 2 exposed outer words maximize the number of UNUSED words
+ * (2 fresh words > 1 fresh word > 0 fresh words), breaking ties randomly.
+ */
+export function chooseBestRotationForSlot(slotIndex, usedPositionsSet) {
+  const rotations = shuffle([0, 1, 2, 3]);
+  let bestRot = rotations[0];
+  let bestFreshScore = -1;
+
+  for (const rot of rotations) {
+    const [w0, w1] = getSlotOuterWordIndices(slotIndex, rot);
+    const freshScore = (usedPositionsSet.has(w0) ? 0 : 1) + (usedPositionsSet.has(w1) ? 0 : 1);
+    if (freshScore > bestFreshScore) {
+      bestFreshScore = freshScore;
+      bestRot = rot;
+    }
+  }
+
+  return { rotation: bestRot, freshCount: bestFreshScore };
+}
+
+/**
+ * Checks whether a card has at least one rotation where BOTH adjacent outer edges are unused.
+ */
+function maxAdjacentUnusedOnCard(usedPositionsSet) {
+  let maxFresh = 0;
+  for (let pos = 0; pos < 4; pos++) {
+    const next = (pos + 1) % 4;
+    const score = (usedPositionsSet.has(pos) ? 0 : 1) + (usedPositionsSet.has(next) ? 0 : 1);
+    if (score > maxFresh) maxFresh = score;
+  }
+  return maxFresh;
 }
 
 function normalizeWord(str) {
@@ -125,26 +253,28 @@ function getPairKeys(pair) {
 }
 
 function getPairPrimaryKey(pair, lang = "ru") {
-  const primary = normalizeWord(lang === "en" ? (pair?.en || pair?.ru) : (pair?.ru || pair?.en));
+  const primary = normalizeWord(lang === "en" ? pair?.en || pair?.ru : pair?.ru || pair?.en);
   return primary ? `${lang}:${primary}` : "";
 }
 
-function getCardWordKeys(card, bothLangs = true, lang = "ru") {
+function getCardWordKeysAtPosition(card, pos, bothLangs = true, lang = "ru") {
   const keys = [];
-  const ruList = Array.isArray(card?.ru) ? card.ru : [];
-  const enList = Array.isArray(card?.en) ? card.en : [];
-  const len = Math.max(ruList.length, enList.length);
+  const ru = normalizeWord(card?.ru?.[pos]);
+  const en = normalizeWord(card?.en?.[pos]);
+  if (bothLangs) {
+    if (ru) keys.push(`ru:${ru}`);
+    if (en) keys.push(`en:${en}`);
+  } else {
+    const p = lang === "en" ? en || ru : ru || en;
+    if (p) keys.push(`${lang}:${p}`);
+  }
+  return keys;
+}
 
-  for (let i = 0; i < len; i++) {
-    const ru = normalizeWord(ruList[i]);
-    const en = normalizeWord(enList[i]);
-    if (bothLangs) {
-      if (ru) keys.push(`ru:${ru}`);
-      if (en) keys.push(`en:${en}`);
-    } else {
-      const p = lang === "en" ? (en || ru) : (ru || en);
-      if (p) keys.push(`${lang}:${p}`);
-    }
+function getCardAllWordKeys(card, bothLangs = true, lang = "ru") {
+  const keys = [];
+  for (let i = 0; i < 4; i++) {
+    keys.push(...getCardWordKeysAtPosition(card, i, bothLangs, lang));
   }
   return keys;
 }
@@ -164,51 +294,140 @@ function buildCrossDeckUsedWordKeySet(decks, state) {
         usedKeys.add(k);
       }
     }
-    if (deck.hasPredefinedCards) {
-      const usedCardIds = getValidUsedCardSet(deck, state);
-      for (const card of deck.cards) {
-        if (!usedCardIds.has(card.id)) continue;
-        for (const k of getCardWordKeys(card, true)) {
-          usedKeys.add(k);
-        }
-      }
-    }
   }
   return usedKeys;
 }
 
-function recordWordsIntoMatchMemory(state, cards) {
-  ensureDeckMemory(state);
-  const existing = new Set(state.matchUsedWords);
-  for (const card of cards) {
-    for (const key of getCardWordKeys(card, true)) {
-      existing.add(key);
-    }
+/**
+ * Synchronizes `usedCardIdsByDeck[deck.id]` from `usedWordsByDeck[deck.id]`
+ * so only cards whose 4 words are ALL used are stored in `usedCardIdsByDeck`.
+ */
+function syncFullyUsedCardsForDeck(deck, state) {
+  if (!deck || !deck.hasPredefinedCards) return;
+  const fullIds = Array.from(getFullyUsedCardSet(deck, state));
+  if (fullIds.length > 0) {
+    state.usedCardIdsByDeck[deck.id] = fullIds;
+  } else {
+    delete state.usedCardIdsByDeck[deck.id];
   }
-  state.matchUsedWords = Array.from(existing);
 }
 
 /**
- * Returns remaining / used / total counts for a single deck under the current mode.
+ * Records ONLY the 8 outer words actually used for clues on `round.secretBoard`
+ * when the leader commits their clover turn!
+ * - Unused inner words on the 4 clover cards are NOT marked used.
+ * - Distractor trap cards are NOT marked used.
+ * - Rerolled cards that were never committed are NOT marked used.
+ */
+export function commitRoundUsedWords(state, round) {
+  if (!state || !round || !Array.isArray(round.secretBoard) || round.wordsCommitted) return;
+  ensureDeckMemory(state);
+
+  const deckById = new Map(AVAILABLE_DECKS.map((d) => [d.id, d]));
+  const matchKeys = new Set(state.matchUsedWords);
+  const touchedDecks = new Set();
+
+  for (let slotIdx = 0; slotIdx < 4; slotIdx++) {
+    const slot = round.secretBoard[slotIdx];
+    if (!slot || !slot.card) continue;
+
+    const card = slot.card;
+    const outerWordPositions = getSlotOuterWordIndices(slotIdx, slot.rotation || 0);
+
+    // Record into current match memory (outer played words only)
+    for (const pos of outerWordPositions) {
+      for (const k of getCardWordKeysAtPosition(card, pos, true)) {
+        matchKeys.add(k);
+      }
+    }
+
+    const meta = card._meta;
+    if (meta && meta.type === "predefined" && meta.deckId && Number.isInteger(meta.cardIdx)) {
+      const deck = deckById.get(meta.deckId);
+      if (deck) {
+        const usedSet = getValidUsedWordSet(deck, state);
+        const base = meta.cardIdx * 4;
+        for (const pos of outerWordPositions) {
+          if (base + pos >= 0 && base + pos < deck.wordPairs.length) {
+            usedSet.add(base + pos);
+          }
+        }
+        state.usedWordsByDeck[deck.id] = Array.from(usedSet);
+        touchedDecks.add(deck);
+      }
+    } else if (meta && meta.type === "dynamic" && Array.isArray(meta.words)) {
+      for (const pos of outerWordPositions) {
+        const entry = meta.words[pos];
+        if (!entry || !entry.deckId || !Number.isInteger(entry.wordIdx)) continue;
+        const deck = deckById.get(entry.deckId);
+        if (!deck) continue;
+        const usedSet = getValidUsedWordSet(deck, state);
+        if (entry.wordIdx >= 0 && entry.wordIdx < deck.wordPairs.length) {
+          usedSet.add(entry.wordIdx);
+        }
+        state.usedWordsByDeck[deck.id] = Array.from(usedSet);
+        touchedDecks.add(deck);
+      }
+    } else {
+      // Fallback for older saved rounds without `_meta`: match predefined card by ID
+      for (const deck of AVAILABLE_DECKS) {
+        if (!deck.hasPredefinedCards) continue;
+        const cardIdx = deck.cards.findIndex((c) => c.id === card.id);
+        if (cardIdx !== -1) {
+          const usedSet = getValidUsedWordSet(deck, state);
+          const base = cardIdx * 4;
+          for (const pos of outerWordPositions) {
+            if (base + pos < deck.wordPairs.length) usedSet.add(base + pos);
+          }
+          state.usedWordsByDeck[deck.id] = Array.from(usedSet);
+          touchedDecks.add(deck);
+          break;
+        }
+      }
+    }
+  }
+
+  for (const deck of touchedDecks) {
+    syncFullyUsedCardsForDeck(deck, state);
+  }
+
+  state.matchUsedWords = Array.from(matchKeys);
+  round.wordsCommitted = true;
+}
+
+/**
+ * Returns detailed word & card usage counts for a single deck.
  */
 export function getDeckUsageStats(deck, state, mode = state?.deckMode) {
+  const totalWords = deck.wordPairs.length;
+  const usedWords = getValidUsedWordSet(deck, state).size;
+  const remainingWords = Math.max(0, totalWords - usedWords);
+
+  const totalCards = deck.hasPredefinedCards ? deck.cards.length : Math.floor(totalWords / 4);
+  const fullyUsedCards = deck.hasPredefinedCards ? getFullyUsedCardSet(deck, state).size : Math.floor(usedWords / 4);
+  const remainingCards = Math.max(0, totalCards - fullyUsedCards);
+
   if (mode === "predefined" && deck.hasPredefinedCards) {
-    const total = deck.cards.length;
-    const used = getValidUsedCardSet(deck, state).size;
     return {
-      used,
-      remaining: Math.max(0, total - used),
-      total,
+      used: fullyUsedCards,
+      remaining: remainingCards,
+      total: totalCards,
+      usedWords,
+      remainingWords,
+      totalWords,
+      anyUsed: usedWords > 0 || fullyUsedCards > 0,
       unit: "cards"
     };
   }
 
-  const total = deck.wordPairs.length;
-  const used = getValidUsedWordSet(deck, state).size;
   return {
-    used,
-    remaining: Math.max(0, total - used),
-    total,
+    used: usedWords,
+    remaining: remainingWords,
+    total: totalWords,
+    usedWords,
+    remainingWords,
+    totalWords,
+    anyUsed: usedWords > 0 || fullyUsedCards > 0,
     unit: "words"
   };
 }
@@ -222,44 +441,47 @@ export function getSelectedDecksUsageSummary(state) {
   const effectiveMode = !hasAnyPredefined ? "random" : state.deckMode;
   const allPredefined = effectiveMode === "predefined" && selectedDecks.every((d) => d.hasPredefinedCards);
 
-  if (allPredefined) {
-    let used = 0;
-    let total = 0;
-    for (const d of selectedDecks) {
-      const s = getDeckUsageStats(d, state, "predefined");
-      used += s.used;
-      total += s.total;
-    }
-    const anyWordsUsed = selectedDecks.some((d) => getValidUsedWordSet(d, state).size > 0);
-    return {
-      used,
-      remaining: Math.max(0, total - used),
-      total,
-      unit: "cards",
-      anyUsed: used > 0 || anyWordsUsed
-    };
-  }
-
   let usedWords = 0;
   let totalWords = 0;
-  let anyCardsUsed = false;
+  let usedCards = 0;
+  let totalCards = 0;
 
   for (const d of selectedDecks) {
-    const ws = getDeckUsageStats(d, state, "random");
-    usedWords += ws.used;
-    totalWords += ws.total;
-    if (d.hasPredefinedCards && getValidUsedCardSet(d, state).size > 0) {
-      anyCardsUsed = true;
+    const s = getDeckUsageStats(d, state, allPredefined ? "predefined" : "random");
+    usedWords += s.usedWords;
+    totalWords += s.totalWords;
+    if (d.hasPredefinedCards) {
+      usedCards += s.used;
+      totalCards += s.total;
     }
   }
 
   return {
-    used: usedWords,
-    remaining: Math.max(0, totalWords - usedWords),
-    total: totalWords,
-    unit: "words",
-    anyUsed: usedWords > 0 || anyCardsUsed
+    used: allPredefined ? usedCards : usedWords,
+    remaining: allPredefined ? Math.max(0, totalCards - usedCards) : Math.max(0, totalWords - usedWords),
+    total: allPredefined ? totalCards : totalWords,
+    usedWords,
+    remainingWords: Math.max(0, totalWords - usedWords),
+    totalWords,
+    usedCards,
+    remainingCards: Math.max(0, totalCards - usedCards),
+    totalCards,
+    unit: allPredefined ? "cards" : "words",
+    anyUsed: usedWords > 0 || usedCards > 0
   };
+}
+
+/**
+ * Resets used word & card memory for ONE specific deck by ID.
+ */
+export function resetSingleDeckHistory(state, deckId) {
+  if (!state || !deckId) return;
+  ensureDeckMemory(state);
+  delete state.usedCardIdsByDeck[deckId];
+  delete state.usedWordsByDeck[deckId];
+  if (!state.activeRound) {
+    state.matchUsedWords = [];
+  }
 }
 
 /**
@@ -278,12 +500,11 @@ export function resetSelectedDecksHistory(state) {
 }
 
 /**
- * Draws `count` word entries `{ deckId, wordIdx, pair }` from `decks` without repeating:
- * 1) words already used in this match (across ANY deck),
- * 2) words already used in the selected packs' history,
- * 3) duplicate words within the same round.
+ * Draws `count` unique word entries `{ deckId, wordIdx, pair }` from `decks`.
+ * Does NOT mark them as used immediately — words are committed only when actually played!
+ * Automatically resets exhausted decks ONLY if not enough unused words remain.
  */
-function drawUniqueWordsFromDecks(decks, state, count) {
+function drawUniqueWordsFromDecks(decks, state, count, excludeWordKeys = new Set()) {
   ensureDeckMemory(state);
   const lang = state.lang === "en" ? "en" : "ru";
 
@@ -293,6 +514,7 @@ function drawUniqueWordsFromDecks(decks, state, count) {
   const roundKeysPrimary = new Set();
   const matchKeys = new Set(state.matchUsedWords);
   const crossDeckUsedKeys = buildCrossDeckUsedWordKeySet(decks, state);
+  let didAutoResetDecks = false;
 
   const collectEntries = (respectDeckHistory) => {
     const entries = [];
@@ -308,12 +530,16 @@ function drawUniqueWordsFromDecks(decks, state, count) {
     return shuffle(entries);
   };
 
-  const pullFromEntries = (entries, { blockMatchBoth, blockMatchPrimary, blockCrossDeck, blockRoundBoth, blockRoundPrimary }) => {
+  const pullFromEntries = (
+    entries,
+    { blockExcluded, blockMatchBoth, blockMatchPrimary, blockCrossDeck, blockRoundBoth, blockRoundPrimary }
+  ) => {
     for (const entry of entries) {
       if (picked.length >= count) break;
       const keysBoth = getPairKeys(entry.pair);
       const primaryKey = getPairPrimaryKey(entry.pair, lang);
 
+      if (blockExcluded && keysBoth.some((k) => excludeWordKeys.has(k))) continue;
       if (blockRoundBoth && keysBoth.some((k) => roundKeysBoth.has(k))) continue;
       if (blockRoundPrimary && primaryKey && roundKeysPrimary.has(primaryKey)) continue;
       if (blockMatchBoth && keysBoth.some((k) => matchKeys.has(k))) continue;
@@ -327,8 +553,9 @@ function drawUniqueWordsFromDecks(decks, state, count) {
     }
   };
 
-  // Pass 1: Strictly unused in deck + not seen in match + not already used in another selected deck
+  // Pass 1A: Unused in deck + not seen in match + not used in sibling selected deck + not just rerolled
   pullFromEntries(collectEntries(true), {
+    blockExcluded: true,
     blockMatchBoth: true,
     blockMatchPrimary: true,
     blockCrossDeck: true,
@@ -336,15 +563,10 @@ function drawUniqueWordsFromDecks(decks, state, count) {
     blockRoundPrimary: true
   });
 
-  // Pass 2: If decks ran out of unused words, reset deck history but STILL avoid repeating any word seen in this match
+  // Pass 1B: Still strictly unused in deck (allow reroll-excluded if deck is getting low)
   if (picked.length < count) {
-    for (const deck of decks) {
-      state.usedWordsByDeck[deck.id] = [];
-      if (deck.hasPredefinedCards) {
-        state.usedCardIdsByDeck[deck.id] = [];
-      }
-    }
-    pullFromEntries(collectEntries(false), {
+    pullFromEntries(collectEntries(true), {
+      blockExcluded: false,
       blockMatchBoth: true,
       blockMatchPrimary: true,
       blockCrossDeck: false,
@@ -353,9 +575,40 @@ function drawUniqueWordsFromDecks(decks, state, count) {
     });
   }
 
-  // Pass 3: Relax to active-language match uniqueness (handles bilingual translation collisions)
+  // Pass 1C: Still strictly unused in deck (even if translation collided in match)
+  if (picked.length < count) {
+    pullFromEntries(collectEntries(true), {
+      blockExcluded: false,
+      blockMatchBoth: false,
+      blockMatchPrimary: false,
+      blockCrossDeck: false,
+      blockRoundBoth: false,
+      blockRoundPrimary: true
+    });
+  }
+
+  // Pass 2: Selected deck(s) are completely exhausted -> auto-reset their word memory so all words return!
+  if (picked.length < count) {
+    for (const deck of decks) {
+      delete state.usedWordsByDeck[deck.id];
+      delete state.usedCardIdsByDeck[deck.id];
+    }
+    didAutoResetDecks = true;
+
+    pullFromEntries(collectEntries(false), {
+      blockExcluded: true,
+      blockMatchBoth: true,
+      blockMatchPrimary: true,
+      blockCrossDeck: false,
+      blockRoundBoth: true,
+      blockRoundPrimary: true
+    });
+  }
+
+  // Pass 3: Relax match memory to active language only
   if (picked.length < count) {
     pullFromEntries(collectEntries(false), {
+      blockExcluded: false,
       blockMatchBoth: false,
       blockMatchPrimary: true,
       blockCrossDeck: false,
@@ -364,10 +617,11 @@ function drawUniqueWordsFromDecks(decks, state, count) {
     });
   }
 
-  // Pass 4: Extreme fallback if a long match exhausted 100% of all unique words across selected packs
+  // Pass 4: Reset match memory too if one giant match exhausted 100% of all words
   if (picked.length < count) {
     state.matchUsedWords = [];
     pullFromEntries(collectEntries(false), {
+      blockExcluded: false,
       blockMatchBoth: false,
       blockMatchPrimary: false,
       blockCrossDeck: false,
@@ -376,9 +630,10 @@ function drawUniqueWordsFromDecks(decks, state, count) {
     });
   }
 
-  // Pass 5: Final safety fallback if total unique words in selected decks < count
+  // Pass 5: Final safety fallback if total words in selected decks < count
   if (picked.length < count) {
     pullFromEntries(collectEntries(false), {
+      blockExcluded: false,
       blockMatchBoth: false,
       blockMatchPrimary: false,
       blockCrossDeck: false,
@@ -387,66 +642,75 @@ function drawUniqueWordsFromDecks(decks, state, count) {
     });
   }
 
-  // Record all picked word indices in persistent per-deck memory
-  for (const entry of picked) {
-    const existing = Array.isArray(state.usedWordsByDeck[entry.deckId]) ? state.usedWordsByDeck[entry.deckId] : [];
-    if (!existing.includes(entry.wordIdx)) {
-      existing.push(entry.wordIdx);
-    }
-    state.usedWordsByDeck[entry.deckId] = existing;
-  }
-
-  return picked;
+  return { picked, didAutoResetDecks };
 }
 
 /**
- * Generates cards for a round (4 clover cards + `distractorCount` extra trap cards)
- * while remembering used cards & words per deck and skipping cross-deck duplicate words within the match.
+ * Generates a fresh round (`cloverSlots` with smart auto-rotation to unused words + `fakeCards`).
+ * Does NOT burn words on draw — call `commitRoundUsedWords(state, round)` when the leader finishes!
  */
-export function generateRoundCards(state, distractorCount = null) {
+export function generateRoundCards(state, distractorCount = null, options = {}) {
   ensureDeckMemory(state);
   const lang = state.lang === "en" ? "en" : "ru";
   const selectedDecks = getSelectedDecks(state);
   const hasAnyPredefined = selectedDecks.some((d) => d.hasPredefinedCards);
   const effectiveMode = !hasAnyPredefined ? "random" : state.deckMode;
-  const numDistractors = typeof distractorCount === "number"
-    ? Math.max(0, Math.min(MAX_DISTRACTOR_CARDS, distractorCount))
-    : getEffectiveDistractorCount(state);
+  const numDistractors =
+    typeof distractorCount === "number"
+      ? Math.max(0, Math.min(MAX_DISTRACTOR_CARDS, distractorCount))
+      : getEffectiveDistractorCount(state);
   const totalCardsNeeded = 4 + numDistractors;
   const uidPrefix = `${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
+  const excludeCardIds = new Set(Array.isArray(options.excludeCardIds) ? options.excludeCardIds : []);
+  const excludeWordKeys = new Set(Array.isArray(options.excludeWordKeys) ? options.excludeWordKeys : []);
 
   if (effectiveMode === "predefined" && hasAnyPredefined) {
     const cardDecks = selectedDecks.filter((d) => d.hasPredefinedCards);
     const wordDecks = selectedDecks.filter((d) => !d.hasPredefinedCards);
 
-    const chosenCards = [];
+    const chosenItems = []; // First 4 become cloverSlots, remaining become fakeCards
     const chosenCardIdsByDeck = new Map(cardDecks.map((d) => [d.id, new Set()]));
     const chosenWordIndicesByDeck = new Map(selectedDecks.map((d) => [d.id, new Set()]));
     const roundKeysBoth = new Set();
     const roundKeysPrimary = new Set();
     const matchKeys = new Set(state.matchUsedWords);
     const crossDeckUsedKeys = buildCrossDeckUsedWordKeySet(selectedDecks, state);
+    let didAutoResetDecks = false;
 
-    const buildCandidates = (respectDeckHistory, { filterWordDecksAgainstMatch, filterWordDecksAgainstCrossDeck }) => {
+    const buildCandidates = (
+      respectDeckHistory,
+      { minAdjacentFresh = 1, filterWordDecksAgainstMatch = true, filterWordDecksAgainstCrossDeck = true }
+    ) => {
       const candidates = [];
 
-      // 1. Predefined 4-word cards from card decks
+      // 1. Predefined 4-word cards from card decks (skipping cards where all 4 words are already used!)
       for (const deck of cardDecks) {
-        const usedIds = respectDeckHistory ? getValidUsedCardSet(deck, state) : new Set();
+        const usedWordSet = respectDeckHistory ? getValidUsedWordSet(deck, state) : new Set();
         const pickedHere = chosenCardIdsByDeck.get(deck.id);
-        deck.cards.forEach((card, cardIdx) => {
-          if (pickedHere.has(card.id)) return;
-          if (respectDeckHistory && usedIds.has(card.id)) return;
+
+        deck.cards.forEach((rawCard, cardIdx) => {
+          if (pickedHere.has(rawCard.id)) return;
+          const usedPositions = respectDeckHistory ? getUsedPositionsOnCard(deck, cardIdx, usedWordSet) : new Set();
+          const unusedCount = 4 - usedPositions.size;
+          if (respectDeckHistory && unusedCount <= 0) return; // Card 100% used -> never show until deck resets!
+
+          const maxAdjFresh = maxAdjacentUnusedOnCard(usedPositions);
+          if (respectDeckHistory && maxAdjFresh < minAdjacentFresh) return;
+
           candidates.push({
             type: "predefined",
             deckId: deck.id,
-            card,
-            cardIdx
+            cardIdx,
+            usedPositions,
+            card: {
+              ...rawCard,
+              _meta: { type: "predefined", deckId: deck.id, cardIdx }
+            }
           });
         });
       }
 
-      // 2. Dynamically formed 4-word cards from word-only decks (pre-filtering duplicate words)
+      // 2. Dynamic 4-word cards from word-only dictionaries (if mixed with predefined decks)
       if (wordDecks.length > 0) {
         const wordEntries = [];
         const localSeenKeys = new Set(roundKeysBoth);
@@ -471,10 +735,15 @@ export function generateRoundCards(state, distractorCount = null) {
           candidates.push({
             type: "dynamic",
             wordEntries: chunk,
+            usedPositions: new Set(),
             card: {
               id: `dyn-mix-${i}-${uidPrefix}`,
               ru: chunk.map((w) => w.pair.ru),
-              en: chunk.map((w) => w.pair.en)
+              en: chunk.map((w) => w.pair.en),
+              _meta: {
+                type: "dynamic",
+                words: chunk.map((w) => ({ deckId: w.deckId, wordIdx: w.wordIdx }))
+              }
             }
           });
         }
@@ -483,34 +752,45 @@ export function generateRoundCards(state, distractorCount = null) {
       return shuffle(candidates);
     };
 
-    const pickFromCandidates = (candidates, { blockMatchBoth, blockMatchPrimary, blockCrossDeck, blockRoundBoth, blockRoundPrimary }) => {
+    const pickFromCandidates = (
+      candidates,
+      { blockExcluded, blockMatchOuterOnly, blockCrossDeckOuterOnly, blockRoundBoth, blockRoundPrimary }
+    ) => {
       for (const item of candidates) {
-        if (chosenCards.length >= totalCardsNeeded) break;
-        const keysBoth = getCardWordKeys(item.card, true, lang);
-        const keysPrimary = getCardWordKeys(item.card, false, lang);
+        if (chosenItems.length >= totalCardsNeeded) break;
+        if (blockExcluded && excludeCardIds.has(item.card.id)) continue;
 
-        if (blockRoundBoth) {
-          if (keysBoth.some((k) => roundKeysBoth.has(k))) continue;
+        const isCloverCard = chosenItems.length < 4;
+        const slotIdx = isCloverCard ? chosenItems.length : null;
+
+        // Auto-rotate clover cards so their 2 outer words are fresh unused words!
+        let chosenRotation = Math.floor(Math.random() * 4);
+        if (isCloverCard) {
+          const best = chooseBestRotationForSlot(slotIdx, item.usedPositions);
+          chosenRotation = best.rotation;
         }
+
+        const allKeysBoth = getCardAllWordKeys(item.card, true, lang);
+        const allKeysPrimary = getCardAllWordKeys(item.card, false, lang);
+
+        // Compute outer word keys (the words that will actually be used for clues!)
+        const outerPositions = isCloverCard ? getSlotOuterWordIndices(slotIdx, chosenRotation) : [0, 1, 2, 3];
+        const outerKeysBoth = outerPositions.flatMap((pos) => getCardWordKeysAtPosition(item.card, pos, true, lang));
+
+        if (blockRoundBoth && allKeysBoth.some((k) => roundKeysBoth.has(k))) continue;
         if (blockRoundPrimary) {
-          if (new Set(keysPrimary).size < keysPrimary.length) continue;
-          if (keysPrimary.some((k) => roundKeysPrimary.has(k))) continue;
+          if (new Set(allKeysPrimary).size < allKeysPrimary.length) continue;
+          if (allKeysPrimary.some((k) => roundKeysPrimary.has(k))) continue;
         }
-        if (blockMatchBoth && keysBoth.some((k) => matchKeys.has(k))) continue;
-        if (blockMatchPrimary && keysPrimary.some((k) => matchKeys.has(k))) continue;
-        if (blockCrossDeck && keysBoth.some((k) => crossDeckUsedKeys.has(k))) continue;
+        if (blockMatchOuterOnly && isCloverCard && outerKeysBoth.some((k) => matchKeys.has(k))) continue;
+        if (blockCrossDeckOuterOnly && isCloverCard && outerKeysBoth.some((k) => crossDeckUsedKeys.has(k))) continue;
 
-        chosenCards.push(item);
-        keysBoth.forEach((k) => roundKeysBoth.add(k));
-        keysPrimary.forEach((k) => roundKeysPrimary.add(k));
+        chosenItems.push({ ...item, rotation: chosenRotation });
+        allKeysBoth.forEach((k) => roundKeysBoth.add(k));
+        allKeysPrimary.forEach((k) => roundKeysPrimary.add(k));
 
         if (item.type === "predefined") {
           chosenCardIdsByDeck.get(item.deckId).add(item.card.id);
-          const baseIdx = item.cardIdx * 4;
-          const deckWordSet = chosenWordIndicesByDeck.get(item.deckId);
-          for (let k = 0; k < 4; k++) {
-            deckWordSet.add(baseIdx + k);
-          }
         } else {
           for (const we of item.wordEntries) {
             chosenWordIndicesByDeck.get(we.deckId).add(we.wordIdx);
@@ -519,84 +799,83 @@ export function generateRoundCards(state, distractorCount = null) {
       }
     };
 
-    // Pass 1: Strictly unused cards/words + no match or cross-deck word repeats
+    // Pass 1A: Strictly cards that can expose 2 BRAND-NEW unused words on their outer edges + no reroll/match repeats
     pickFromCandidates(
-      buildCandidates(true, { filterWordDecksAgainstMatch: true, filterWordDecksAgainstCrossDeck: true }),
-      { blockMatchBoth: true, blockMatchPrimary: true, blockCrossDeck: true, blockRoundBoth: true, blockRoundPrimary: true }
+      buildCandidates(true, { minAdjacentFresh: 2, filterWordDecksAgainstMatch: true, filterWordDecksAgainstCrossDeck: true }),
+      { blockExcluded: true, blockMatchOuterOnly: true, blockCrossDeckOuterOnly: true, blockRoundBoth: true, blockRoundPrimary: true }
     );
 
-    // Pass 2: Exhausted decks -> reset selected decks' history, STILL blocking words seen earlier in this match
-    if (chosenCards.length < totalCardsNeeded) {
+    // Pass 1B: Still strictly 2 brand-new outer words (relax reroll exclude & cross-deck)
+    if (chosenItems.length < totalCardsNeeded) {
+      pickFromCandidates(
+        buildCandidates(true, { minAdjacentFresh: 2, filterWordDecksAgainstMatch: false, filterWordDecksAgainstCrossDeck: false }),
+        { blockExcluded: false, blockMatchOuterOnly: true, blockCrossDeckOuterOnly: false, blockRoundBoth: true, blockRoundPrimary: true }
+      );
+    }
+
+    // Pass 1C: Any remaining card that still has at least 1 unused word (never showing 4/4 exhausted cards yet!)
+    if (chosenItems.length < totalCardsNeeded) {
+      pickFromCandidates(
+        buildCandidates(true, { minAdjacentFresh: 1, filterWordDecksAgainstMatch: false, filterWordDecksAgainstCrossDeck: false }),
+        { blockExcluded: false, blockMatchOuterOnly: false, blockCrossDeckOuterOnly: false, blockRoundBoth: false, blockRoundPrimary: true }
+      );
+    }
+
+    // Pass 2: All selected decks are completely exhausted -> auto-reset their memory so all cards/words return!
+    if (chosenItems.length < totalCardsNeeded) {
       for (const deck of selectedDecks) {
-        state.usedCardIdsByDeck[deck.id] = [];
-        state.usedWordsByDeck[deck.id] = [];
+        delete state.usedCardIdsByDeck[deck.id];
+        delete state.usedWordsByDeck[deck.id];
       }
+      didAutoResetDecks = true;
+
       pickFromCandidates(
-        buildCandidates(false, { filterWordDecksAgainstMatch: true, filterWordDecksAgainstCrossDeck: false }),
-        { blockMatchBoth: true, blockMatchPrimary: true, blockCrossDeck: false, blockRoundBoth: true, blockRoundPrimary: true }
+        buildCandidates(false, { minAdjacentFresh: 0, filterWordDecksAgainstMatch: true, filterWordDecksAgainstCrossDeck: false }),
+        { blockExcluded: true, blockMatchOuterOnly: true, blockCrossDeckOuterOnly: false, blockRoundBoth: true, blockRoundPrimary: true }
       );
     }
 
-    // Pass 3: Relax to active-language match uniqueness
-    if (chosenCards.length < totalCardsNeeded) {
+    // Pass 3: Relax match outer filter
+    if (chosenItems.length < totalCardsNeeded) {
       pickFromCandidates(
-        buildCandidates(false, { filterWordDecksAgainstMatch: false, filterWordDecksAgainstCrossDeck: false }),
-        { blockMatchBoth: false, blockMatchPrimary: true, blockCrossDeck: false, blockRoundBoth: false, blockRoundPrimary: true }
+        buildCandidates(false, { minAdjacentFresh: 0, filterWordDecksAgainstMatch: false, filterWordDecksAgainstCrossDeck: false }),
+        { blockExcluded: false, blockMatchOuterOnly: false, blockCrossDeckOuterOnly: false, blockRoundBoth: false, blockRoundPrimary: true }
       );
     }
 
-    // Pass 4: Extreme fallback if entire pool was exhausted in one match
-    if (chosenCards.length < totalCardsNeeded) {
+    // Pass 4: Final safety fallback if selected pool has tiny card count
+    if (chosenItems.length < totalCardsNeeded) {
       state.matchUsedWords = [];
       pickFromCandidates(
-        buildCandidates(false, { filterWordDecksAgainstMatch: false, filterWordDecksAgainstCrossDeck: false }),
-        { blockMatchBoth: false, blockMatchPrimary: false, blockCrossDeck: false, blockRoundBoth: false, blockRoundPrimary: true }
+        buildCandidates(false, { minAdjacentFresh: 0, filterWordDecksAgainstMatch: false, filterWordDecksAgainstCrossDeck: false }),
+        { blockExcluded: false, blockMatchOuterOnly: false, blockCrossDeckOuterOnly: false, blockRoundBoth: false, blockRoundPrimary: false }
       );
     }
 
-    // Pass 5: Final safety fallback
-    if (chosenCards.length < totalCardsNeeded) {
-      pickFromCandidates(
-        buildCandidates(false, { filterWordDecksAgainstMatch: false, filterWordDecksAgainstCrossDeck: false }),
-        { blockMatchBoth: false, blockMatchPrimary: false, blockCrossDeck: false, blockRoundBoth: false, blockRoundPrimary: false }
-      );
-    }
+    const cloverSlots = chosenItems.slice(0, 4).map((item) => ({
+      card: item.card,
+      rotation: item.rotation
+    }));
+    const cloverCards = cloverSlots.map((s) => s.card);
+    const fakeCards = chosenItems.slice(4, totalCardsNeeded).map((item) => item.card);
 
-    // Persist drawn cards & words to deck history
-    for (const item of chosenCards) {
-      if (item.type === "predefined") {
-        const list = Array.isArray(state.usedCardIdsByDeck[item.deckId]) ? state.usedCardIdsByDeck[item.deckId] : [];
-        if (!list.includes(item.card.id)) list.push(item.card.id);
-        state.usedCardIdsByDeck[item.deckId] = list;
-
-        const wList = Array.isArray(state.usedWordsByDeck[item.deckId]) ? state.usedWordsByDeck[item.deckId] : [];
-        const baseIdx = item.cardIdx * 4;
-        for (let k = 0; k < 4; k++) {
-          if (!wList.includes(baseIdx + k)) wList.push(baseIdx + k);
-        }
-        state.usedWordsByDeck[item.deckId] = wList;
-      } else {
-        for (const we of item.wordEntries) {
-          const wList = Array.isArray(state.usedWordsByDeck[we.deckId]) ? state.usedWordsByDeck[we.deckId] : [];
-          if (!wList.includes(we.wordIdx)) wList.push(we.wordIdx);
-          state.usedWordsByDeck[we.deckId] = wList;
-        }
-      }
-    }
-
-    const cards = chosenCards.map((c) => c.card);
-    recordWordsIntoMatchMemory(state, cards);
-
-    const fakeCards = cards.slice(4, totalCardsNeeded);
     return {
-      cloverCards: cards.slice(0, 4),
+      cloverSlots,
+      cloverCards,
       fakeCards,
-      fakeCard: fakeCards[0] || null
+      fakeCard: fakeCards[0] || null,
+      didAutoResetDecks
     };
   } else {
-    // Mode 'random': draw unique unused words across selected decks and build 4-word cards
+    // Mode 'random' / Word-only dictionaries:
+    // Draw unused words to build 4-word cards; ONLY the 8 outer played words will be marked used on commit!
     const totalWordsNeeded = totalCardsNeeded * 4;
-    const chosenEntries = drawUniqueWordsFromDecks(selectedDecks, state, totalWordsNeeded);
+    const { picked: chosenEntries, didAutoResetDecks } = drawUniqueWordsFromDecks(
+      selectedDecks,
+      state,
+      totalWordsNeeded,
+      excludeWordKeys
+    );
 
     const generated = [];
     for (let c = 0; c < totalCardsNeeded; c++) {
@@ -604,17 +883,26 @@ export function generateRoundCards(state, distractorCount = null) {
       generated.push({
         id: `rnd-mix-${c + 1}-${uidPrefix}`,
         ru: slice.map((e) => e.pair.ru),
-        en: slice.map((e) => e.pair.en)
+        en: slice.map((e) => e.pair.en),
+        _meta: {
+          type: "dynamic",
+          words: slice.map((e) => ({ deckId: e.deckId, wordIdx: e.wordIdx }))
+        }
       });
     }
 
-    recordWordsIntoMatchMemory(state, generated);
-
+    const cloverSlots = generated.slice(0, 4).map((card) => ({
+      card,
+      rotation: Math.floor(Math.random() * 4)
+    }));
     const fakeCards = generated.slice(4, totalCardsNeeded);
+
     return {
+      cloverSlots,
       cloverCards: generated.slice(0, 4),
       fakeCards,
-      fakeCard: fakeCards[0] || null
+      fakeCard: fakeCards[0] || null,
+      didAutoResetDecks
     };
   }
 }

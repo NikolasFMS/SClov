@@ -1,6 +1,7 @@
 /**
- * Setup Screens Controller (Home Hub + 3 Sequential Wizard Steps)
- * Keeps every setup step cleanly fitted on a single mobile viewport.
+ * Setup Screens Controller (Minimal Home Screen + 3 Sequential Wizard Steps)
+ * Keeps every setup step cleanly fitted on a single mobile viewport, with
+ * per-deck used-word progress bars and convenient one-tap per-deck resets.
  */
 import { AVAILABLE_DECKS, getSelectedDecks } from "../decks.js";
 import {
@@ -25,61 +26,29 @@ function getModeTitle(mode, t) {
   return t.gameModeClassicTitle;
 }
 
+export function hasSavedMatch() {
+  return Boolean(state.activeRound);
+}
+
 export function renderHomeHub() {
   const t = getT();
-  const selectedDecks = getSelectedDecks(state);
-  const trapsCount = getEffectiveDistractorCount(state);
-  const modeTitle = getModeTitle(state.gameMode, t);
-  const firstLeaderIdx =
-    typeof state.firstLeaderIndex === "number" &&
-    state.firstLeaderIndex >= 0 &&
-    state.firstLeaderIndex < state.players.length
-      ? state.firstLeaderIndex
-      : 0;
-  const firstLeaderName = state.players[firstLeaderIdx] || state.players[0] || "";
+  const continueRow = document.getElementById("continueMatchRow");
+  if (!continueRow) return;
 
-  // Hero summary line
-  setText(
-    "txtHomeSummaryLine",
-    `${modeTitle} · ${t.playersCountWord(state.players.length)} · ${t.decksCountShort(selectedDecks.length)}`
-  );
-
-  // Tile 1: Players
-  setText("txtHomePlayersValue", t.playersCountWord(state.players.length));
-  const roundsPart = state.gameMode === "marathon" ? t.gameModeMarathonTitle : t.cloversCountShort(state.roundsPerPlayer);
-  setText("txtHomePlayersSub", `${roundsPart} · ${firstLeaderName}`);
-
-  // Tile 2: Mode & Timer
-  setText("txtHomeModeValue", modeTitle);
-  let timerPart;
-  if (state.gameMode === "blitz") {
-    timerPart = t.timerMinShort(Math.round((state.blitzDuration || 480) / 60));
-  } else if (!state.timerSetting || state.timerSetting <= 0) {
-    timerPart = t.timerOffShort;
-  } else {
-    timerPart = t.timerMinShort(Math.round(state.timerSetting / 60));
+  if (!hasSavedMatch()) {
+    continueRow.style.display = "none";
+    return;
   }
-  setText("txtHomeModeSub", `${t.trapsShort(trapsCount)} · ${timerPart}`);
 
-  // Tile 3: Decks
-  const firstDeck = selectedDecks[0];
-  const firstDeckName = firstDeck
-    ? typeof firstDeck.name === "object"
-      ? firstDeck.name[state.lang] || firstDeck.name.ru || firstDeck.id
-      : firstDeck.name
-    : "";
-  const decksTitle =
-    selectedDecks.length > 1
-      ? `${firstDeckName} +${selectedDecks.length - 1}`
-      : firstDeckName;
-  setText("txtHomeDecksValue", decksTitle);
+  const round = state.activeRound;
+  const modeTitle = getModeTitle(round.gameMode || state.gameMode, t);
+  const isMarathon = (round.gameMode || state.gameMode) === "marathon";
+  const roundLabel = isMarathon
+    ? t.summaryMarathonTitle(round.roundNum || 1)
+    : t.roundXofY(round.roundNum || 1, round.totalRounds || Math.max(2, state.players.length));
 
-  const usageSummary = getSelectedDecksUsageSummary(state);
-  const remText =
-    usageSummary.unit === "cards"
-      ? t.badgeCardsProgress(usageSummary.remaining, usageSummary.total)
-      : t.badgeWordsProgress(usageSummary.remaining, usageSummary.total);
-  setText("txtHomeDecksSub", remText);
+  setText("txtContinueGameMeta", t.continueMatchMeta(modeTitle, roundLabel, state.totalScore || 0));
+  continueRow.style.display = "flex";
 }
 
 export function renderSetupScreen() {
@@ -94,10 +63,10 @@ export function renderSetupScreen() {
 
   const effectiveMode = !hasAnyPredefined ? "random" : state.deckMode;
 
-  // Always keep Home Hub summary tiles synchronized
+  // Always keep minimal Home Screen Continue/Delete row synchronized
   renderHomeHub();
 
-  // 1. Render Decks List (Step 3) with optional search filter
+  // 1. Render Decks List (Step 3) with search filter, accurate word/card progress, and per-deck reset
   const decksContainer = document.getElementById("decksListContainer");
   if (decksContainer) {
     const filteredDecks = deckSearchQuery
@@ -124,28 +93,53 @@ export function renderSetupScreen() {
               : deck.name;
           const stats = getDeckUsageStats(deck, state, effectiveMode);
 
-          const label = deck.hasPredefinedCards
-            ? stats.unit === "cards"
-              ? stats.used > 0
-                ? t.badgeCardsProgress(stats.remaining, stats.total)
-                : t.badgeCardsWord(deck.cardsCount)
-              : stats.used > 0
-                ? t.badgeWordsProgress(stats.remaining, stats.total)
-                : t.badgeWordsWord(deck.wordsCount)
-            : stats.used > 0
-              ? t.badgeWordsProgress(stats.remaining, stats.total)
-              : t.badgeWordsWord(deck.wordsCount);
+          let label;
+          if (deck.hasPredefinedCards && effectiveMode === "predefined") {
+            label = stats.anyUsed
+              ? t.deckWordsCardsProgress(stats.remainingWords, stats.totalWords, stats.remaining, stats.total)
+              : t.deckWordsCardsFull(stats.total, stats.totalWords);
+          } else {
+            label = stats.anyUsed
+              ? t.badgeWordsProgress(stats.remainingWords, stats.totalWords)
+              : t.badgeWordsWord(stats.totalWords);
+          }
+
+          const usedPct =
+            stats.totalWords > 0
+              ? Math.min(100, Math.max(0, Math.round((stats.usedWords / stats.totalWords) * 100)))
+              : 0;
 
           return `
-            <button type="button" class="deck-choice-card ${isSelected ? "active" : ""}" data-deck-id="${escapeHtml(deck.id)}">
-              <div class="deck-choice-header">
-                <div class="deck-choice-title">
-                  <span class="deck-checkbox">${isSelected ? "✓" : ""}</span>
-                  <span class="deck-name-text">${escapeHtml(deckName)}</span>
+            <div class="deck-choice-card ${isSelected ? "active" : ""}" data-deck-id="${escapeHtml(deck.id)}">
+              <button type="button" class="deck-select-btn" data-action="toggle-deck" data-deck-id="${escapeHtml(deck.id)}">
+                <div class="deck-choice-header">
+                  <div class="deck-choice-title">
+                    <span class="deck-checkbox">${isSelected ? "✓" : ""}</span>
+                    <div class="deck-name-col">
+                      <span class="deck-name-text">${escapeHtml(deckName)}</span>
+                      <span class="deck-meta-count">${escapeHtml(label)}</span>
+                    </div>
+                  </div>
                 </div>
-                <span class="deck-meta-count">${escapeHtml(label)}</span>
-              </div>
-            </button>
+                ${
+                  stats.usedWords > 0
+                    ? `<div class="deck-progress-track" aria-hidden="true"><div class="deck-progress-fill" style="width: ${usedPct}%;"></div></div>`
+                    : ""
+                }
+              </button>
+              ${
+                stats.anyUsed
+                  ? `<button
+                      type="button"
+                      class="btn-deck-single-reset"
+                      data-action="reset-single-deck"
+                      data-deck-id="${escapeHtml(deck.id)}"
+                      title="${escapeHtml(t.deckResetSingleTooltip)}"
+                      aria-label="${escapeHtml(t.deckResetSingleTooltip)}"
+                    >↺</button>`
+                  : ""
+              }
+            </div>
           `;
         })
         .join("");
@@ -155,11 +149,7 @@ export function renderSetupScreen() {
   setText("badgeTotalDecks", t.totalDecksCount(selectedDecks.length, AVAILABLE_DECKS.length));
 
   const usageSummary = getSelectedDecksUsageSummary(state);
-  const remainingText =
-    usageSummary.unit === "cards"
-      ? t.deckRemainingCards(usageSummary.remaining, usageSummary.total)
-      : t.deckRemainingWords(usageSummary.remaining, usageSummary.total);
-  setText("txtDeckRemainingInfo", remainingText);
+  setText("txtDeckRemainingInfo", t.deckRemainingWords(usageSummary.remainingWords, usageSummary.totalWords));
 
   const btnResetDeck = document.getElementById("btnResetDeckHistory");
   if (btnResetDeck) {

@@ -13,6 +13,7 @@ import { state, saveState, syncSelectedDecksWithAvailable, getT, applyTheme } fr
 import { AVAILABLE_DECKS, getSelectedDecks, discoverExtraDecks } from "./decks.js";
 import {
   generateRoundCards,
+  resetSingleDeckHistory,
   resetSelectedDecksHistory,
   getEffectiveDistractorCount,
   MAX_DISTRACTOR_CARDS
@@ -21,7 +22,7 @@ import { sandTimer } from "./timer.js";
 import { initDragAndDrop } from "./dragDrop.js";
 
 // Screen Controllers
-import { renderSetupScreen, setDeckSearchQuery } from "./screens/setupScreen.js";
+import { renderSetupScreen, setDeckSearchQuery, hasSavedMatch } from "./screens/setupScreen.js";
 import {
   renderLeaderIntroScreen,
   renderLeaderWritingScreen,
@@ -64,6 +65,13 @@ import {
 // 1. SCREEN SWITCHER, DIRECTIONAL TRANSITIONS & CELEBRATION
 // ============================================================================
 const SETUP_SCREENS = new Set(["screenSetup", "screenSetupPlayers", "screenSetupMode", "screenSetupDecks"]);
+const MATCH_SCREENS = new Set([
+  "screenLeaderIntro",
+  "screenLeaderWriting",
+  "screenTeamHandoff",
+  "screenTeamGuessing",
+  "screenSummary"
+]);
 const VALID_SCREENS = [
   "screenSetup",
   "screenSetupPlayers",
@@ -79,13 +87,10 @@ const VALID_SCREENS = [
 
 let isReinstallingApp = false;
 let matchHistoryGuardActive = false;
+let confirmModalAction = "exit_save"; // "exit_save" | "exit_idle" | "delete_saved"
 
 function isMatchInProgress() {
-  return (
-    !SETUP_SCREENS.has(state.screen) &&
-    state.screen !== "screenGameOver" &&
-    Boolean(state.activeRound)
-  );
+  return MATCH_SCREENS.has(state.screen) && Boolean(state.activeRound);
 }
 
 function armMatchBackGuard() {
@@ -94,6 +99,20 @@ function armMatchBackGuard() {
     window.history.pushState({ cloverMatchGuard: true }, "", window.location.href);
     matchHistoryGuardActive = true;
   } catch (_) {}
+}
+
+function clearSavedMatchState() {
+  stopTeamGuessingPhase();
+  state.currentRoundIndex = 0;
+  state.totalScore = 0;
+  state.roundHistory = [];
+  state.matchUsedWords = [];
+  state.activeRound = null;
+  state.savedMatchScreen = null;
+  state.blitzRemainingSeconds = null;
+  state.blitzTotalSeconds = null;
+  state.blitzTimedOut = false;
+  state.marathonLives = state.marathonMaxLives || 3;
 }
 
 export function triggerConfetti() {
@@ -141,7 +160,7 @@ export function switchScreen(screenId, options = {}) {
     closeClueEditor();
   }
 
-  // If leaving team guessing, stop the sand timer
+  // If leaving team guessing, snapshot & pause the sand timer
   if (prevScreenId === "screenTeamGuessing" && screenId !== "screenTeamGuessing") {
     stopTeamGuessingPhase();
   }
@@ -153,6 +172,16 @@ export function switchScreen(screenId, options = {}) {
   const directionClass = nextOrder < prevOrder ? "anim-backward" : "anim-forward";
 
   state.screen = screenId;
+
+  // Track exact resumable match screen so "Continue Match" resumes cleanly
+  if (MATCH_SCREENS.has(screenId) && state.activeRound) {
+    state.savedMatchScreen = screenId;
+  } else if (screenId === "screenGameOver") {
+    // Match is finished -> clear unfinished-match resume slot
+    state.activeRound = null;
+    state.savedMatchScreen = null;
+  }
+
   saveState();
 
   document.querySelectorAll(".screen-section").forEach((sec) => {
@@ -164,7 +193,6 @@ export function switchScreen(screenId, options = {}) {
     if (animate && prevScreenId !== screenId) {
       nextEl.classList.add(directionClass);
     }
-    // Reset internal scroll containers cleanly when navigating to a new step
     nextEl.querySelectorAll(".scroll-area").forEach((area) => {
       area.scrollTop = 0;
     });
@@ -242,6 +270,21 @@ export function startNewMatch() {
   switchScreen("screenLeaderIntro");
 }
 
+export function resumeSavedMatch() {
+  if (!hasSavedMatch()) return;
+  sounds.init();
+  sounds.tap();
+  haptics.tap();
+
+  const target =
+    state.savedMatchScreen && MATCH_SCREENS.has(state.savedMatchScreen)
+      ? state.savedMatchScreen
+      : "screenLeaderIntro";
+
+  switchScreen(target);
+  restorePendingAttemptModal(getTeamCallbacks());
+}
+
 export function setupRound(roundIndex) {
   state.currentRoundIndex = roundIndex;
   const isMarathon = state.gameMode === "marathon";
@@ -259,13 +302,7 @@ export function setupRound(roundIndex) {
     .join(" + ");
 
   const distractorCount = getEffectiveDistractorCount(state);
-  const { cloverCards, fakeCards, fakeCard } = generateRoundCards(state, distractorCount);
-
-  // Initialize secret board with 4 cards and random rotations
-  const secretBoard = cloverCards.map((card) => ({
-    card,
-    rotation: Math.floor(Math.random() * 4)
-  }));
+  const { cloverSlots, fakeCards, fakeCard, didAutoResetDecks } = generateRoundCards(state, distractorCount);
 
   state.activeRound = {
     roundNum: roundIndex + 1,
@@ -276,10 +313,11 @@ export function setupRound(roundIndex) {
     deckId: state.selectedDeckIds.join(","),
     deckName: deckNames,
     deckMode: state.deckMode,
-    secretBoard,
+    secretBoard: cloverSlots,
     fakeCards,
     fakeCard,
     clues: { north: "", east: "", south: "", west: "" },
+    wordsCommitted: false,
     attempt: 1,
     teamBoard: [null, null, null, null],
     trayCards: [],
@@ -292,6 +330,10 @@ export function setupRound(roundIndex) {
   };
 
   saveState();
+
+  if (didAutoResetDecks) {
+    showRestoreToast(getT().deckAutoResetToast);
+  }
 }
 
 function getTeamCallbacks() {
@@ -306,11 +348,34 @@ function getTeamCallbacks() {
   };
 }
 
-function openExitModal() {
+function openConfirmModal(mode) {
   const t = getT();
-  const active = isMatchInProgress();
-  setText("txtConfirmResetTitle", active ? t.confirmResetTitle : t.confirmResetIdleTitle);
-  setText("txtConfirmResetBody", active ? t.confirmResetBody : t.confirmResetIdleBody);
+  confirmModalAction = mode;
+
+  const btnExec = document.getElementById("btnExecuteReset");
+  if (mode === "delete_saved") {
+    setText("txtConfirmResetTitle", t.confirmDeleteMatchTitle);
+    setText("txtConfirmResetBody", t.confirmDeleteMatchBody);
+    setText("btnExecuteReset", t.btnDeleteMatch);
+    if (btnExec) {
+      btnExec.className = "btn-danger-primary";
+    }
+  } else if (mode === "exit_save") {
+    setText("txtConfirmResetTitle", t.confirmResetTitle);
+    setText("txtConfirmResetBody", t.confirmResetBody);
+    setText("btnExecuteReset", t.btnConfirmReset);
+    if (btnExec) {
+      btnExec.className = "btn-action-primary";
+    }
+  } else {
+    setText("txtConfirmResetTitle", t.confirmResetIdleTitle);
+    setText("txtConfirmResetBody", t.confirmResetIdleBody);
+    setText("btnExecuteReset", t.btnConfirmReset);
+    if (btnExec) {
+      btnExec.className = "btn-action-primary";
+    }
+  }
+
   const modal = document.getElementById("modalConfirmReset");
   if (modal) modal.classList.add("active");
 }
@@ -418,15 +483,17 @@ export function updateLanguageUI() {
     pwaUiController.refreshLabels();
   }
 
-  // Home Hub
+  // Minimal Home Screen
   setText("txtHeroTitle", t.heroTitle);
-  setText("txtHomePlayersLabel", t.homePlayersLabel);
-  setText("txtHomeModeLabel", t.homeModeLabel);
-  setText("txtHomeDecksLabel", t.homeDecksLabel);
-  setText("txtWizardBtn", t.homeWizardBtn);
-  setText("txtRulesBtn", t.homeRulesBtn);
-  setText("txtHomeInstallBanner", t.homeInstallBanner);
-  setText("txtStartGameBtn", t.btnStartGame);
+  setText("txtHomeTagline", t.homeTagline);
+  setText("txtNewGameBtn", t.btnNewGame);
+  setText("txtContinueGameBtn", t.btnContinueGame);
+
+  const btnDelSaved = document.getElementById("btnDeleteSavedMatch");
+  if (btnDelSaved) {
+    btnDelSaved.title = t.deleteSavedMatchTooltip;
+    btnDelSaved.setAttribute("aria-label", t.deleteSavedMatchTooltip);
+  }
 
   // Wizard Steps 1, 2, 3
   setText("txtWizardStep1", t.wizardStep(1, 3));
@@ -552,7 +619,6 @@ export function updateLanguageUI() {
     `;
   }
 
-  // Render rules modal body content & current active screen
   renderRulesContent();
   renderCurrentScreen();
 }
@@ -566,17 +632,17 @@ function setText(id, val) {
 // 5. EVENT LISTENERS
 // ============================================================================
 export function setupEventListeners() {
-  // 1. Header Logo click -> always opens Exit / New Game confirmation modal
+  // 1. Header Logo click -> opens Exit to Menu confirmation modal (preserving active match!)
   const btnLogo = document.getElementById("btnHeaderLogo");
   if (btnLogo) {
     btnLogo.addEventListener("click", () => {
       sounds.tap();
       haptics.tap();
-      openExitModal();
+      openConfirmModal(isMatchInProgress() ? "exit_save" : "exit_idle");
     });
   }
 
-  // Reset / Exit modal buttons
+  // Exit / Delete confirmation modal
   const modalReset = document.getElementById("modalConfirmReset");
   const btnCloseReset = document.getElementById("btnCloseConfirmReset");
   const btnCancelReset = document.getElementById("btnCancelReset");
@@ -601,18 +667,25 @@ export function setupEventListeners() {
       sounds.tap();
       haptics.tap();
       closeResetModal();
-      stopTeamGuessingPhase();
-      state.screen = "screenSetup";
-      state.currentRoundIndex = 0;
-      state.totalScore = 0;
-      state.roundHistory = [];
-      state.matchUsedWords = [];
-      state.activeRound = null;
-      state.blitzRemainingSeconds = null;
-      state.blitzTotalSeconds = null;
-      state.blitzTimedOut = false;
-      state.marathonLives = state.marathonMaxLives || 3;
-      saveState();
+
+      if (confirmModalAction === "delete_saved") {
+        clearSavedMatchState();
+        saveState();
+        renderSetupScreen();
+        showRestoreToast(getT().savedMatchDeletedToast);
+        return;
+      }
+
+      if (confirmModalAction === "exit_save" && isMatchInProgress()) {
+        // Preserve active match & timer so player can resume from Home Screen!
+        state.savedMatchScreen = state.screen;
+        stopTeamGuessingPhase();
+        saveState();
+        switchScreen("screenSetup");
+        return;
+      }
+
+      // exit_idle: return cleanly to Home Screen (leaving any saved match untouched)
       switchScreen("screenSetup");
     });
   }
@@ -763,19 +836,10 @@ export function setupEventListeners() {
     });
   }
 
-  // 3. Rules Modal (opened from Home Hub or Settings)
+  // 3. Rules Modal
   const modalRules = document.getElementById("modalRules");
-  const btnOpenRules = document.getElementById("btnOpenRules");
   const btnCloseRules = document.getElementById("btnCloseRules");
   const btnAckRules = document.getElementById("btnAckRules");
-
-  if (btnOpenRules) {
-    btnOpenRules.addEventListener("click", () => {
-      sounds.tap();
-      haptics.tap();
-      if (modalRules) modalRules.classList.add("active");
-    });
-  }
 
   const closeRulesModal = () => {
     sounds.tap();
@@ -791,7 +855,7 @@ export function setupEventListeners() {
     });
   }
 
-  // 4. Home Hub & Sequential Setup Wizard Navigation
+  // 4. Minimal Home Screen + Sequential Setup Wizard Navigation
   const bindNav = (btnId, targetScreen) => {
     const el = document.getElementById(btnId);
     if (!el) return;
@@ -802,15 +866,28 @@ export function setupEventListeners() {
     });
   };
 
-  bindNav("btnGoSetupPlayers", "screenSetupPlayers");
-  bindNav("btnGoSetupMode", "screenSetupMode");
-  bindNav("btnGoSetupDecks", "screenSetupDecks");
-  bindNav("btnStartWizard", "screenSetupPlayers");
+  // New Game launches Step 1 of the sequential setup wizard!
+  bindNav("btnNewGame", "screenSetupPlayers");
   bindNav("btnPlayersBack", "screenSetup");
   bindNav("btnPlayersNext", "screenSetupMode");
   bindNav("btnModeBack", "screenSetupPlayers");
   bindNav("btnModeNext", "screenSetupDecks");
   bindNav("btnDecksBack", "screenSetupMode");
+
+  // Continue Saved Match & Delete Saved Match on Home Screen
+  const btnContinueGame = document.getElementById("btnContinueGame");
+  if (btnContinueGame) {
+    btnContinueGame.addEventListener("click", resumeSavedMatch);
+  }
+
+  const btnDeleteSavedMatch = document.getElementById("btnDeleteSavedMatch");
+  if (btnDeleteSavedMatch) {
+    btnDeleteSavedMatch.addEventListener("click", () => {
+      sounds.tap();
+      haptics.tap();
+      openConfirmModal("delete_saved");
+    });
+  }
 
   const btnStartGameFromWizard = document.getElementById("btnStartGameFromWizard");
   if (btnStartGameFromWizard) {
@@ -826,13 +903,36 @@ export function setupEventListeners() {
     });
   }
 
-  // Multi-deck selection
+  // Multi-deck selection & one-tap per-deck reset
   const decksContainer = document.getElementById("decksListContainer");
   if (decksContainer) {
     decksContainer.addEventListener("click", (e) => {
-      const card = e.target.closest(".deck-choice-card[data-deck-id]");
-      if (card) {
-        const deckId = card.getAttribute("data-deck-id");
+      // Individual per-deck reset button
+      const resetBtn = e.target.closest('[data-action="reset-single-deck"]');
+      if (resetBtn) {
+        e.stopPropagation();
+        const deckId = resetBtn.getAttribute("data-deck-id");
+        if (deckId) {
+          sounds.tap();
+          haptics.tap();
+          resetSingleDeckHistory(state, deckId);
+          saveState();
+          renderSetupScreen();
+          const deck = AVAILABLE_DECKS.find((d) => d.id === deckId);
+          const deckName = deck
+            ? typeof deck.name === "object"
+              ? deck.name[state.lang] || deck.name.ru || deck.id
+              : deck.name
+            : deckId;
+          showRestoreToast(getT().singleDeckResetToast(deckName));
+        }
+        return;
+      }
+
+      // Deck selection toggle
+      const selectBtn = e.target.closest('[data-action="toggle-deck"]');
+      if (selectBtn) {
+        const deckId = selectBtn.getAttribute("data-deck-id");
         if (!Array.isArray(state.selectedDeckIds)) {
           state.selectedDeckIds = ["original"];
         }
@@ -861,7 +961,7 @@ export function setupEventListeners() {
     });
   }
 
-  // Reset used cards/words history for selected decks
+  // Reset used cards/words history for all selected decks at once
   const btnResetDeck = document.getElementById("btnResetDeckHistory");
   if (btnResetDeck) {
     btnResetDeck.addEventListener("click", () => {
@@ -1036,12 +1136,6 @@ export function setupEventListeners() {
     });
   }
 
-  // Start Match (Home Hub)
-  const btnStartGame = document.getElementById("btnStartGame");
-  if (btnStartGame) {
-    btnStartGame.addEventListener("click", startNewMatch);
-  }
-
   // Leader Intro: Unlock Clover
   const btnUnlock = document.getElementById("btnUnlockLeader");
   if (btnUnlock) {
@@ -1055,7 +1149,9 @@ export function setupEventListeners() {
   // Leader Writing: Reroll & Finish
   const btnReroll = document.getElementById("btnRerollLeaderCards");
   if (btnReroll) {
-    btnReroll.addEventListener("click", rerollLeaderCards);
+    btnReroll.addEventListener("click", () => {
+      rerollLeaderCards(() => showRestoreToast(getT().deckAutoResetToast));
+    });
   }
 
   const btnFinishLeader = document.getElementById("btnFinishLeaderTurn");
@@ -1293,28 +1389,19 @@ export function setupEventListeners() {
     });
   }
 
-  // Game Over: Play Again
+  // Game Over: Play Again -> launches Step-by-Step Setup Wizard
   const btnPlayAgain = document.getElementById("btnPlayAgain");
   if (btnPlayAgain) {
     btnPlayAgain.addEventListener("click", () => {
       sounds.tap();
       haptics.tap();
-      state.screen = "screenSetup";
-      state.currentRoundIndex = 0;
-      state.totalScore = 0;
-      state.roundHistory = [];
-      state.matchUsedWords = [];
-      state.activeRound = null;
-      state.blitzRemainingSeconds = null;
-      state.blitzTotalSeconds = null;
-      state.blitzTimedOut = false;
-      state.marathonLives = state.marathonMaxLives || 3;
+      clearSavedMatchState();
       saveState();
-      switchScreen("screenSetup");
+      switchScreen("screenSetupPlayers");
     });
   }
 
-  // PWA Install Prompt (Settings + Home Hub strip + iOS Safari guide)
+  // PWA Install Prompt (in Quick Settings + iOS Safari guide)
   pwaUiController = setupPwaInstallUI();
 
   // Offline / Online Connectivity Indicator
@@ -1347,7 +1434,7 @@ export function setupEventListeners() {
     if (isMatchInProgress()) {
       matchHistoryGuardActive = false;
       armMatchBackGuard();
-      openExitModal();
+      openConfirmModal("exit_save");
     }
   });
 
@@ -1378,7 +1465,6 @@ async function reinstallAppPreservingSaves() {
     }
   };
 
-  // Never wipe offline cache when browser reports offline
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     showError(t.reinstallOfflineError);
     return;
@@ -1394,7 +1480,7 @@ async function reinstallAppPreservingSaves() {
     statusEl.style.display = "block";
   }
 
-  // 1. Real network probe BEFORE deleting any cached files (protects offline cache on flaky Wi-Fi)
+  // 1. Real network probe BEFORE deleting any cached files
   try {
     const probeUrl = new URL("./index.html", window.location.href);
     probeUrl.searchParams.set("_probe", Date.now().toString(36));
@@ -1421,7 +1507,7 @@ async function reinstallAppPreservingSaves() {
   const cachePrefix = `udachnye-slova-so-clover-${scopeSlug}-`;
 
   try {
-    // 3. Delete ONLY caches belonging to THIS exact app scope (never harms sibling GitHub Pages apps)
+    // 3. Delete ONLY caches belonging to THIS exact app scope
     if (typeof caches !== "undefined" && typeof caches.keys === "function") {
       const keys = await caches.keys();
       await Promise.allSettled(
@@ -1443,11 +1529,9 @@ async function reinstallAppPreservingSaves() {
         );
       }
     }
-  } catch (_) {
-    // Proceed to fresh reload even if SW/Cache API is restricted
-  }
+  } catch (_) {}
 
-  // 5. Reload with a temporary cache-busting query param (stripped on next boot)
+  // 5. Reload with temporary cache-busting query param
   const reloadUrl = new URL(window.location.href);
   reloadUrl.searchParams.set("_reinstall", Date.now().toString(36));
   window.location.replace(reloadUrl.href);
@@ -1465,13 +1549,12 @@ function showRestoreToast(message) {
 }
 
 // ============================================================================
-// 7. PWA INSTALL EXPERIENCE (ANDROID/DESKTOP CHROME + iOS SAFARI + GITHUB PAGES)
+// 7. PWA INSTALL EXPERIENCE (SETTINGS MODAL + iOS SAFARI GUIDE)
 // ============================================================================
 function setupPwaInstallUI() {
   const btnSettingsInstall = document.getElementById("btnPwaInstall");
   const txtSettingsInstall = document.getElementById("txtInstallBtn");
   const txtInstalledStatus = document.getElementById("txtPwaInstalledStatus");
-  const btnHomeInstall = document.getElementById("btnHomePwaInstall");
   const modalIos = document.getElementById("modalIosInstall");
   const btnCloseIos = document.getElementById("btnCloseIosInstall");
   const btnAckIos = document.getElementById("btnAckIosInstall");
@@ -1499,7 +1582,6 @@ function setupPwaInstallUI() {
   const refreshLabels = () => {
     const t = getT();
     if (installed) {
-      if (btnHomeInstall) btnHomeInstall.style.display = "none";
       if (btnSettingsInstall) btnSettingsInstall.style.display = "none";
       if (txtInstalledStatus) {
         txtInstalledStatus.textContent = t.pwaInstalledStatus;
@@ -1513,13 +1595,10 @@ function setupPwaInstallUI() {
 
     if (deferredPrompt) {
       if (txtSettingsInstall) txtSettingsInstall.textContent = t.installBtn;
-      if (btnHomeInstall) btnHomeInstall.style.display = "flex";
     } else if (isIOS) {
       if (txtSettingsInstall) txtSettingsInstall.textContent = t.installBtnIos;
-      if (btnHomeInstall) btnHomeInstall.style.display = "flex";
     } else {
       if (txtSettingsInstall) txtSettingsInstall.textContent = t.installBtnManual;
-      if (btnHomeInstall) btnHomeInstall.style.display = "none";
     }
   };
 
@@ -1562,9 +1641,6 @@ function setupPwaInstallUI() {
   if (btnSettingsInstall) {
     btnSettingsInstall.addEventListener("click", triggerInstallFlow);
   }
-  if (btnHomeInstall) {
-    btnHomeInstall.addEventListener("click", triggerInstallFlow);
-  }
 
   refreshLabels();
   return { refreshLabels };
@@ -1592,8 +1668,6 @@ function setupOfflineIndicator() {
 function registerScopedServiceWorker() {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
 
-  // Strictly register with relative scope './' so it NEVER affects sibling apps
-  // hosted on the same *.github.io domain!
   navigator.serviceWorker
     .register("./sw.js", { scope: "./", updateViaCache: "none" })
     .then(async (registration) => {
@@ -1630,7 +1704,6 @@ function setupScreenWakeLock() {
         }
       });
     } catch (_) {
-      // Silently ignore if blocked until first user gesture or low-battery restriction
     } finally {
       isRequesting = false;
     }
@@ -1669,7 +1742,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const isGameOverRecoverable =
     state.screen === "screenGameOver" && Array.isArray(state.roundHistory) && state.roundHistory.length > 0;
   const isActiveRoundRecoverable =
-    !SETUP_SCREENS.has(state.screen) && state.screen !== "screenGameOver" && Boolean(state.activeRound);
+    MATCH_SCREENS.has(state.screen) && Boolean(state.activeRound);
 
   if (
     !VALID_SCREENS.includes(state.screen) ||
@@ -1694,7 +1767,6 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (_) {}
   }
 
-  // Notify user subtly when updated or when an active/finished match was recovered across reload
   const t = getT();
   if (wasReinstalled) {
     showRestoreToast(t.reinstallSuccessToast);

@@ -33,6 +33,7 @@ export const DEFAULT_STATE = {
   players: ["Алиса", "Борис", "Вика"],
   firstLeaderIndex: 0,
   screen: "screenSetup",
+  savedMatchScreen: null,
   currentRoundIndex: 0,
   totalScore: 0,
   blitzRemainingSeconds: null,
@@ -41,9 +42,9 @@ export const DEFAULT_STATE = {
   marathonLives: 3,
   marathonMaxLives: 3,
   bestMarathonClovers: 0,
-  usedCardIdsByDeck: {}, // { [deckId]: string[] }
-  usedWordsByDeck: {}, // { [deckId]: number[] }
-  matchUsedWords: [], // normalized words already used during the current match
+  usedCardIdsByDeck: {}, // { [deckId]: string[] } (cards with all 4 words used)
+  usedWordsByDeck: {}, // { [deckId]: number[] } (individual actually-played word indices)
+  matchUsedWords: [], // normalized words actually played during the current match
   roundHistory: [],
   activeRound: null
 };
@@ -150,6 +151,29 @@ export function loadSavedState() {
           loaded.matchUsedWords = Array.from(
             new Set(loaded.matchUsedWords.filter((w) => typeof w === "string" && w.length > 0))
           );
+        }
+
+        if (typeof loaded.savedMatchScreen !== "string" || !loaded.savedMatchScreen) {
+          loaded.savedMatchScreen = null;
+        }
+
+        // Migrate any legacy fully-used card IDs into word-level tracking so counts stay consistent
+        for (const deck of AVAILABLE_DECKS) {
+          if (!deck.hasPredefinedCards) continue;
+          const cardIds = loaded.usedCardIdsByDeck[deck.id];
+          if (Array.isArray(cardIds) && cardIds.length > 0) {
+            const wordSet = new Set(Array.isArray(loaded.usedWordsByDeck[deck.id]) ? loaded.usedWordsByDeck[deck.id] : []);
+            const idSet = new Set(cardIds);
+            deck.cards.forEach((card, cardIdx) => {
+              if (idSet.has(card.id)) {
+                const base = cardIdx * 4;
+                for (let k = 0; k < 4; k++) {
+                  if (base + k < deck.wordPairs.length) wordSet.add(base + k);
+                }
+              }
+            });
+            loaded.usedWordsByDeck[deck.id] = Array.from(wordSet);
+          }
         }
 
         // Preserve selectedDeckIds (even if an extra deck finishes loading asynchronously right after boot)
