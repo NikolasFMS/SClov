@@ -1,11 +1,14 @@
 /**
  * Team Screens Controller
- * Handles team handoff, team guessing, sand timer integration, card tray,
- * double-tap rotation, tray shuffling, reload recovery, and solution evaluation.
+ * Handles team handoff, team guessing, sand timer integration + Timer Expired Modal,
+ * all 5 table layout variants (Classic, Slide-Up Tray Drawer, Corner Side-Focus,
+ * Loupe Carousel, Landscape Table), double-tap rotation, tray shuffling,
+ * reload recovery, and solution evaluation.
  */
-import { state, saveState, getT } from "../state.js";
+import { state, saveState, getT, isCardLoupeActive } from "../state.js";
 import { renderCloverBoard } from "../components/boardRenderer.js";
-import { renderCardHtml } from "../components/cardRenderer.js";
+import { renderCardHtml, escapeHtml, getSlotActiveEdges } from "../components/cardRenderer.js";
+import { scheduleSmartTextFit } from "../utils/textFit.js";
 import { shuffle } from "../gameLogic.js";
 import { sounds } from "../audio.js";
 import { haptics } from "../haptics.js";
@@ -21,12 +24,27 @@ let registeredCallbacks = {};
 let pendingCardTap = null;
 const DOUBLE_TAP_WINDOW_MS = 220;
 
+// Variant 1 ("drawer") Slide-Up Tray Drawer state
+let drawerTargetSlotIndex = null;
+
+// Variant 3 ("sides") Team Corner Focus state
+let teamFocusSlotIndex = 0;
+let teamSidesOverviewMode = false;
+
 export function setTeamScreenCallbacks(callbacks = {}) {
   registeredCallbacks = { ...registeredCallbacks, ...callbacks };
 }
 
 export function markCardJustPlaced(cardId) {
   lastPlacedTeamCardId = cardId || null;
+}
+
+export function resetTeamViewSession() {
+  drawerTargetSlotIndex = null;
+  teamFocusSlotIndex = 0;
+  teamSidesOverviewMode = false;
+  closeTrayDrawer();
+  closeTimerExpiredModal();
 }
 
 function formatHearts(lives, maxLives) {
@@ -50,6 +68,364 @@ export function cancelPendingCardTap() {
   }
 }
 
+// ============================================================================
+// REQUIREMENT 3: SAND TIMER EXPIRED MODAL
+// ============================================================================
+export function isTimerExpiredModalOpen() {
+  const modal = document.getElementById("modalTimerExpired");
+  return Boolean(modal && modal.classList.contains("active"));
+}
+
+export function openTimerExpiredModal() {
+  const t = getT();
+  const round = state.activeRound;
+  const modal = document.getElementById("modalTimerExpired");
+  if (!modal || !round) return;
+
+  setText("titleTimerExpiredModal", t.timerTimesUpTitle);
+  setText("descTimerExpiredModal", t.timerTimesUpDesc);
+  setText("txtTimerModalAdd30", t.timerAdd30s);
+  setText("txtTimerModalAck", t.timerModalAck);
+  setText("txtTimerModalCheck", t.timerModalCheck);
+
+  const allFilled = round.teamBoard.every((s) => s && s.card);
+  const btnCheck = document.getElementById("btnTimerModalCheck");
+  const btnAck = document.getElementById("btnTimerModalAck");
+
+  if (btnCheck) {
+    btnCheck.style.display = allFilled ? "inline-flex" : "none";
+  }
+  if (btnAck) {
+    btnAck.className = allFilled ? "btn-dock-secondary" : "btn-action-primary";
+  }
+
+  modal.classList.add("active");
+}
+
+export function closeTimerExpiredModal() {
+  const modal = document.getElementById("modalTimerExpired");
+  if (modal) modal.classList.remove("active");
+}
+
+export function handleTimerModalAdd30() {
+  const round = state.activeRound;
+  if (!round || isBlitzRound(round)) return;
+  sounds.tap();
+  haptics.tap();
+  closeTimerExpiredModal();
+  round.timerExpiredModalShown = false;
+  sandTimer.addSeconds(30);
+  persistTimerSnapshot();
+}
+
+export function handleTimerModalCheck() {
+  sounds.tap();
+  haptics.tap();
+  closeTimerExpiredModal();
+  checkTeamSolution(registeredCallbacks);
+}
+
+// ============================================================================
+// VARIANT 1: SLIDE-UP TRAY DRAWER SHEET
+// ============================================================================
+export function isTrayDrawerOpen() {
+  const modal = document.getElementById("modalTrayDrawer");
+  return Boolean(modal && modal.classList.contains("active"));
+}
+
+export function openTrayDrawer(targetSlotIdx = null) {
+  const round = state.activeRound;
+  if (!round) return;
+  drawerTargetSlotIndex =
+    typeof targetSlotIdx === "number" && targetSlotIdx >= 0 && targetSlotIdx <= 3 ? targetSlotIdx : null;
+
+  sounds.tap();
+  haptics.tap();
+
+  const modal = document.getElementById("modalTrayDrawer");
+  if (modal) modal.classList.add("active");
+  renderTrayDrawer();
+}
+
+export function closeTrayDrawer() {
+  const modal = document.getElementById("modalTrayDrawer");
+  if (modal) modal.classList.remove("active");
+  drawerTargetSlotIndex = null;
+}
+
+export function renderTrayDrawer() {
+  const t = getT();
+  const round = state.activeRound;
+  const modal = document.getElementById("modalTrayDrawer");
+  const gridEl = document.getElementById("drawerTrayCardsContainer");
+  const cluesEl = document.getElementById("txtTrayDrawerClues");
+  const btnShuffle = document.getElementById("btnDrawerShuffle");
+  if (!round || !gridEl) return;
+
+  if (drawerTargetSlotIndex !== null) {
+    setText("txtTrayDrawerTitle", t.drawerTitleForSlot(drawerTargetSlotIndex + 1));
+    if (cluesEl) {
+      const edges = getSlotActiveEdges(drawerTargetSlotIndex);
+      const nsClue = (round.clues?.[edges.ns.edge] || "—").trim() || "—";
+      const weClue = (round.clues?.[edges.we.edge] || "—").trim() || "—";
+      cluesEl.textContent = `${edges.ns.arrow} ${nsClue}  ·  ${edges.we.arrow} ${weClue}`;
+      cluesEl.style.display = "block";
+    }
+  } else {
+    setText("txtTrayDrawerTitle", t.drawerTitleAll(round.trayCards.length));
+    if (cluesEl) cluesEl.style.display = "none";
+  }
+
+  setText("txtDrawerShuffleBtn", t.btnShuffleTray);
+  if (btnShuffle) {
+    btnShuffle.disabled = round.trayCards.length <= 1;
+  }
+
+  const cardStyle = state.cardStyle === "digital" ? "digital" : "classic";
+  const showLoupe = isCardLoupeActive(state);
+
+  if (round.trayCards.length === 0) {
+    gridEl.innerHTML = `<div class="tray-empty-msg">${escapeHtml(t.trayAllPlaced)}</div>`;
+  } else {
+    gridEl.innerHTML = round.trayCards
+      .map((item) =>
+        renderCardHtml(
+          item.card,
+          item.rotation,
+          {
+            isLocked: false,
+            isSelected: round.selectedTrayCardId === item.card.id,
+            canRotate: true,
+            inTray: true,
+            inDrawer: true,
+            isDraggable: false,
+            cardStyle,
+            showLoupe,
+            focusOuterOnly: false
+          },
+          state.lang
+        )
+      )
+      .join("");
+  }
+
+  if (modal) {
+    scheduleSmartTextFit(modal, state.smartTextFit !== false);
+  }
+}
+
+export function handleDrawerCardClick(cardId) {
+  const round = state.activeRound;
+  if (!round || !cardId) return;
+
+  if (drawerTargetSlotIndex !== null) {
+    const slotIdx = drawerTargetSlotIndex;
+    closeTrayDrawer();
+    placeSpecificCardIntoSlot(cardId, slotIdx);
+    return;
+  }
+
+  // No specific target slot: select card and close drawer so user taps target slot on big clover!
+  sounds.tap();
+  haptics.tap();
+  round.selectedTrayCardId = cardId;
+  closeTrayDrawer();
+  saveState();
+  renderTeamGuessingScreen();
+}
+
+// ============================================================================
+// VARIANT 3: TEAM QUADRANT FOCUS STAGE ("sides" layout)
+// ============================================================================
+export function setTeamFocusSlot(slotIndex) {
+  if (slotIndex < 0 || slotIndex > 3) return;
+  sounds.tap();
+  haptics.tap();
+  teamFocusSlotIndex = slotIndex;
+  teamSidesOverviewMode = false;
+  renderTeamGuessingScreen();
+}
+
+export function stepTeamFocusSlot(delta = 1) {
+  sounds.tap();
+  haptics.tap();
+  teamFocusSlotIndex = (teamFocusSlotIndex + (delta >= 0 ? 1 : 3)) % 4;
+  renderTeamGuessingScreen();
+}
+
+export function toggleTeamSidesOverview() {
+  sounds.tap();
+  haptics.tap();
+  teamSidesOverviewMode = !teamSidesOverviewMode;
+  renderTeamGuessingScreen();
+}
+
+function getEdgeTagName(edge, t) {
+  if (edge === "north") return t.leafNorthTag;
+  if (edge === "east") return t.leafEastTag;
+  if (edge === "south") return t.leafSouthTag;
+  return t.leafWestTag;
+}
+
+function renderTeamSidesUI(trapsCount) {
+  const t = getT();
+  const round = state.activeRound;
+  if (!round) return;
+
+  const miniSlotsEl = document.getElementById("teamSidesMiniSlots");
+  const cornerArrows = ["↖", "↗", "↙", "↘"];
+  if (miniSlotsEl) {
+    miniSlotsEl.innerHTML = [0, 1, 2, 3]
+      .map((idx) => {
+        const slot = round.teamBoard[idx];
+        const locked = Boolean(slot && slot.isLocked);
+        const filled = Boolean(slot && slot.card);
+        const active = !teamSidesOverviewMode && teamFocusSlotIndex === idx;
+        const cls = ["mini-slot-pill"];
+        if (active) cls.push("active");
+        if (locked) cls.push("locked");
+        else if (filled) cls.push("filled");
+        return `
+          <button type="button" class="${cls.join(" ")}" data-focus-slot="${idx}">
+            <span>${cornerArrows[idx]} ${idx + 1}</span>
+            ${locked ? "✓" : filled ? "●" : ""}
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  setText("txtTeamSidesToggle", teamSidesOverviewMode ? t.sidesBtnFocus : t.sidesBtnOverview);
+  if (teamSidesOverviewMode) return;
+
+  const edges = getSlotActiveEdges(teamFocusSlotIndex);
+  const nsClue = (round.clues?.[edges.ns.edge] || "—").trim() || "—";
+  const weClue = (round.clues?.[edges.we.edge] || "—").trim() || "—";
+
+  const cluesBox = document.getElementById("teamSidesCluesBox");
+  if (cluesBox) {
+    cluesBox.innerHTML = `
+      <div class="sides-clue-card sides-clue-card--${edges.ns.edge}">
+        <span class="sides-clue-dir">${edges.ns.arrow} ${escapeHtml(getEdgeTagName(edges.ns.edge, t))}</span>
+        <strong class="sides-clue-val">${escapeHtml(nsClue)}</strong>
+      </div>
+      <div class="sides-clue-card sides-clue-card--${edges.we.edge}">
+        <span class="sides-clue-dir">${edges.we.arrow} ${escapeHtml(getEdgeTagName(edges.we.edge, t))}</span>
+        <strong class="sides-clue-val">${escapeHtml(weClue)}</strong>
+      </div>
+    `;
+  }
+
+  const cardStyle = state.cardStyle === "digital" ? "digital" : "classic";
+  const showLoupe = isCardLoupeActive(state);
+  const slotItem = round.teamBoard[teamFocusSlotIndex];
+  const focusSlotEl = document.getElementById("teamSidesFocusSlot");
+  const actionsEl = document.getElementById("teamSidesSlotActions");
+
+  if (focusSlotEl) {
+    if (slotItem && slotItem.card) {
+      focusSlotEl.innerHTML = renderCardHtml(
+        slotItem.card,
+        slotItem.rotation,
+        {
+          isLocked: Boolean(slotItem.isLocked),
+          canRotate: !slotItem.isLocked,
+          slotIndex: teamFocusSlotIndex,
+          isDraggable: false,
+          justRotated: lastRotatedTeamCardId === slotItem.card.id,
+          justPlaced: lastPlacedTeamCardId === slotItem.card.id,
+          cardStyle,
+          showLoupe,
+          focusOuterOnly: true
+        },
+        state.lang
+      );
+    } else {
+      focusSlotEl.innerHTML = `
+        <div class="sides-empty-focus-card">
+          <div class="slot-idx-circle">${teamFocusSlotIndex + 1}</div>
+          <div class="sides-empty-title">${escapeHtml(t.sidesTeamSlotLabel(teamFocusSlotIndex + 1))}</div>
+          <div class="sides-empty-sub">${escapeHtml(t.sidesTeamEmptyPrompt)}</div>
+        </div>
+      `;
+    }
+  }
+
+  if (actionsEl) {
+    if (slotItem && slotItem.card && !slotItem.isLocked) {
+      actionsEl.innerHTML = `
+        <button type="button" class="btn-tray-mini btn-sides-action" data-action="sides-rotate-focused" data-card-id="${escapeHtml(slotItem.card.id)}">
+          ⟳ ${escapeHtml(t.sidesRotateCard)}
+        </button>
+        <button type="button" class="btn-tray-mini btn-sides-action" data-action="sides-return-focused" data-slot-index="${teamFocusSlotIndex}">
+          ↓ ${escapeHtml(t.sidesTeamReturnTray)}
+        </button>
+      `;
+    } else if (slotItem && slotItem.isLocked) {
+      actionsEl.innerHTML = `<span class="sides-locked-caption">✓ ${escapeHtml(t.inspectorLockedNote)}</span>`;
+    } else {
+      actionsEl.innerHTML = "";
+    }
+  }
+
+  // Tray strip inside side-focus stage
+  setText("txtSidesTrayTitle", t.trayTitleDynamic(4 + trapsCount, trapsCount));
+  setText("txtSidesShuffleBtn", t.btnShuffleTray);
+  setText("txtSidesResetBtn", t.btnResetTray);
+  const btnSidesShuf = document.getElementById("btnSidesShuffleTray");
+  if (btnSidesShuf) btnSidesShuf.disabled = round.trayCards.length <= 1;
+
+  const stripEl = document.getElementById("teamSidesTrayStrip");
+  if (stripEl) {
+    if (round.trayCards.length === 0) {
+      stripEl.innerHTML = `<div class="tray-empty-msg">${escapeHtml(t.trayAllPlaced)}</div>`;
+    } else {
+      stripEl.innerHTML = round.trayCards
+        .map((item) =>
+          renderCardHtml(
+            item.card,
+            item.rotation,
+            {
+              isLocked: false,
+              isSelected: false,
+              canRotate: true,
+              inTray: true,
+              inDrawer: true,
+              isDraggable: false,
+              justRotated: lastRotatedTeamCardId === item.card.id,
+              cardStyle: "digital",
+              showLoupe,
+              focusOuterOnly: false
+            },
+            state.lang
+          )
+        )
+        .join("");
+    }
+  }
+
+  const stageEl = document.getElementById("teamSidesStage");
+  if (stageEl) {
+    scheduleSmartTextFit(stageEl, state.smartTextFit !== false);
+  }
+}
+
+export function handleSidesTrayCardTap(cardId) {
+  const round = state.activeRound;
+  if (!round || !cardId) return;
+  const currentSlot = round.teamBoard[teamFocusSlotIndex];
+  if (currentSlot && currentSlot.isLocked) {
+    // Jump automatically to first unlocked slot if current slot is locked
+    const freeIdx = round.teamBoard.findIndex((s) => !s || !s.isLocked);
+    if (freeIdx === -1) return;
+    teamFocusSlotIndex = freeIdx;
+  }
+  placeSpecificCardIntoSlot(cardId, teamFocusSlotIndex);
+}
+
+// ============================================================================
+// CORE TEAM SCREENS RENDERING & TIMER LIFECYCLE
+// ============================================================================
 export function renderTeamHandoffScreen() {
   const t = getT();
   const round = state.activeRound;
@@ -133,7 +509,6 @@ export function startTeamGuessingPhase() {
   }
 
   if (state.timerSetting && state.timerSetting > 0) {
-    // If a result modal is waiting for user confirmation after reload, keep timer stopped
     if (round.pendingModal) {
       const savedTotal =
         typeof round.timerTotalSeconds === "number" && round.timerTotalSeconds > 0
@@ -169,6 +544,7 @@ export function startTeamGuessingPhase() {
         sandTimer.resume();
       }
     } else {
+      round.timerExpiredModalShown = false;
       sandTimer.start(state.timerSetting);
       round.timerTotalSeconds = state.timerSetting;
       round.timerRemaining = state.timerSetting;
@@ -181,6 +557,8 @@ export function startTeamGuessingPhase() {
 
 export function stopTeamGuessingPhase() {
   cancelPendingCardTap();
+  closeTimerExpiredModal();
+  closeTrayDrawer();
   if (state.screen === "screenTeamGuessing" && state.activeRound && isTimerEnabledForRound(state.activeRound)) {
     persistTimerSnapshot();
   }
@@ -208,6 +586,7 @@ export function renderTeamGuessingScreen() {
   setText("txtGuessingScore", t.scoreShort(state.totalScore));
   setText("badgeAttemptNum", round.attempt === 1 ? t.attempt1of2 : t.attempt2of2);
   setText("txtTrayTitle", t.trayTitleDynamic(4 + trapsCount, trapsCount));
+  setText("txtLandscapeHint", t.landscapeHint);
 
   const hudEl = document.getElementById("badgeModeHud");
   if (hudEl) {
@@ -229,63 +608,108 @@ export function renderTeamGuessingScreen() {
     }
   }
 
-  // Setup Sand Timer Subscription if timer is active
   setupTimerUI();
 
-  const rotatedId = lastRotatedTeamCardId;
-  lastRotatedTeamCardId = null;
-  const placedId = lastPlacedTeamCardId;
-  lastPlacedTeamCardId = null;
+  const layout = state.tableLayout || "classic";
+  const isDrawerMode = layout === "drawer";
+  const isSidesMode = layout === "sides";
+  const showSidesFocus = isSidesMode && !teamSidesOverviewMode;
 
-  // Render clover board for team
   const boardEl = document.getElementById("boardContainerTeam");
-  renderCloverBoard(
-    boardEl,
-    {
-      slots: round.teamBoard,
-      clues: round.clues,
-      showWordPreviews: false,
-      canInteract: true,
-      isLeaderMode: false,
-      justRotatedCardId: rotatedId,
-      justPlacedCardId: placedId
-    },
-    state
-  );
+  const sidesModeBar = document.getElementById("teamSidesModeBar");
+  const sidesStage = document.getElementById("teamSidesStage");
+  const inlineTrayBox = document.getElementById("teamInlineTrayBox");
+  const drawerTriggerBar = document.getElementById("trayDrawerTriggerBar");
 
-  // Render card tray
-  const trayEl = document.getElementById("trayCardsContainer");
-  if (trayEl) {
-    if (round.trayCards.length === 0) {
-      trayEl.innerHTML = `<div class="tray-empty-msg">${t.trayAllPlaced}</div>`;
-    } else {
-      trayEl.innerHTML = round.trayCards
-        .map((item) =>
-          renderCardHtml(
-            item.card,
-            item.rotation,
-            {
-              isLocked: false,
-              isSelected: round.selectedTrayCardId === item.card.id,
-              canRotate: true,
-              inTray: true,
-              isDraggable: true,
-              justRotated: rotatedId === item.card.id
-            },
-            state.lang
-          )
-        )
-        .join("");
+  if (sidesModeBar) sidesModeBar.style.display = isSidesMode ? "flex" : "none";
+  if (sidesStage) sidesStage.style.display = showSidesFocus ? "flex" : "none";
+  if (boardEl) boardEl.style.display = showSidesFocus ? "none" : "flex";
+  if (inlineTrayBox) inlineTrayBox.style.display = isDrawerMode || showSidesFocus ? "none" : "flex";
+  if (drawerTriggerBar) drawerTriggerBar.style.display = isDrawerMode ? "flex" : "none";
+
+  const rotatedId = lastRotatedTeamCardId;
+  const placedId = lastPlacedTeamCardId;
+
+  if (isSidesMode) {
+    renderTeamSidesUI(trapsCount);
+  }
+
+  if (!showSidesFocus) {
+    renderCloverBoard(
+      boardEl,
+      {
+        slots: round.teamBoard,
+        clues: round.clues,
+        showWordPreviews: false,
+        canInteract: true,
+        isLeaderMode: false,
+        justRotatedCardId: rotatedId,
+        justPlacedCardId: placedId
+      },
+      state
+    );
+  }
+
+  if (isDrawerMode) {
+    // Update Slide-Up Tray Drawer trigger bar
+    setText(
+      "txtDrawerBarTitle",
+      round.selectedTrayCardId ? t.drawerSelectedHint : t.drawerTitleAll(round.trayCards.length)
+    );
+    setText("txtDrawerBarCta", `${t.btnOpenTrayDrawer} ▲`);
+    setText("txtDrawerBarReset", t.btnResetTray);
+    const btnOpenDrawer = document.getElementById("btnOpenTrayDrawer");
+    if (btnOpenDrawer) {
+      btnOpenDrawer.classList.toggle("has-selection", Boolean(round.selectedTrayCardId));
     }
+    if (isTrayDrawerOpen()) {
+      renderTrayDrawer();
+    }
+  } else if (!showSidesFocus) {
+    // Render inline card tray (Classic / Loupe Carousel / Landscape)
+    const trayEl = document.getElementById("trayCardsContainer");
+    const cardStyle = state.cardStyle === "digital" ? "digital" : "classic";
+    const showLoupe = isCardLoupeActive(state);
 
-    if (justShuffledTray) {
-      justShuffledTray = false;
-      trayEl.classList.remove("just-shuffled");
-      // Force reflow so rapid shuffles re-trigger animation
-      void trayEl.offsetWidth;
-      trayEl.classList.add("just-shuffled");
+    if (trayEl) {
+      if (round.trayCards.length === 0) {
+        trayEl.innerHTML = `<div class="tray-empty-msg">${escapeHtml(t.trayAllPlaced)}</div>`;
+      } else {
+        trayEl.innerHTML = round.trayCards
+          .map((item) =>
+            renderCardHtml(
+              item.card,
+              item.rotation,
+              {
+                isLocked: false,
+                isSelected: round.selectedTrayCardId === item.card.id,
+                canRotate: state.tableLayout !== "loupe",
+                inTray: true,
+                isDraggable: true,
+                justRotated: rotatedId === item.card.id,
+                cardStyle,
+                showLoupe,
+                focusOuterOnly: false
+              },
+              state.lang
+            )
+          )
+          .join("");
+      }
+
+      if (justShuffledTray) {
+        justShuffledTray = false;
+        trayEl.classList.remove("just-shuffled");
+        void trayEl.offsetWidth;
+        trayEl.classList.add("just-shuffled");
+      }
+
+      scheduleSmartTextFit(trayEl, state.smartTextFit !== false);
     }
   }
+
+  lastRotatedTeamCardId = null;
+  lastPlacedTeamCardId = null;
 
   // Shuffle button state
   const btnShuffle = document.getElementById("btnShuffleTray");
@@ -345,6 +769,7 @@ function handleBlitzTimeExpired() {
   if (!round || !isBlitzRound(round) || round.pendingModal || state.blitzTimedOut) return;
 
   cancelPendingCardTap();
+  closeTrayDrawer();
   sandTimer.stop();
 
   let correctCount = 0;
@@ -381,7 +806,6 @@ function updateTimerDisplay(data) {
   const hourglassEl = document.getElementById("timerHourglass");
   const fillEl = document.getElementById("timerBarFill");
   const btnToggle = document.getElementById("btnTimerToggle");
-  const bannerEl = document.getElementById("timerExpiredBanner");
 
   if (!timerWidget || !digitsEl) return;
 
@@ -394,7 +818,7 @@ function updateTimerDisplay(data) {
   }
 
   timerWidget.classList.toggle("warning", data.percentage <= 40 && data.percentage > 15);
-  timerWidget.classList.toggle("critical", data.percentage <= 15 && data.remainingSeconds > 0);
+  timerWidget.classList.toggle("critical", (data.percentage <= 15 && data.remainingSeconds > 0) || data.isExpired);
 
   if (hourglassEl) {
     hourglassEl.classList.toggle("running", data.isRunning && !blitz);
@@ -403,10 +827,6 @@ function updateTimerDisplay(data) {
   if (btnToggle) {
     btnToggle.textContent = data.isRunning ? "⏸" : "▶";
     btnToggle.title = data.isRunning ? t.timerPaused : t.timerRunning;
-  }
-
-  if (bannerEl) {
-    bannerEl.classList.toggle("active", data.isExpired && !blitz);
   }
 
   if (round && state.screen === "screenTeamGuessing") {
@@ -428,6 +848,12 @@ function updateTimerDisplay(data) {
       round.timerPaused = !data.isRunning && !data.isExpired && data.remainingSeconds > 0;
       if (data.remainingSeconds % 3 === 0 || !data.isRunning || data.isExpired) {
         saveState();
+      }
+      // Open Timer Expired Modal ONCE when the sand timer reaches 00:00
+      if (data.isExpired && !round.pendingModal && !round.timerExpiredModalShown) {
+        round.timerExpiredModalShown = true;
+        saveState();
+        openTimerExpiredModal();
       }
     }
   }
@@ -485,10 +911,6 @@ function executeSingleCardTap({ cardId, inTray, slotIndex }) {
   }
 }
 
-/**
- * Handles pointer tap on any unlocked .game-card (called by dragDrop.js on tap).
- * Supports double-tap to rotate clockwise by 90 degrees while keeping single-tap responsive.
- */
 export function handleTeamCardPointerTap(cardEl, cardId) {
   const round = state.activeRound;
   if (!round || !cardEl || !cardId) return;
@@ -497,14 +919,19 @@ export function handleTeamCardPointerTap(cardEl, cardId) {
   const slotIdxStr = cardEl.getAttribute("data-slot-index");
   const slotIndex = slotIdxStr !== null ? parseInt(slotIdxStr, 10) : null;
 
-  // Second tap on same card within window -> instant 90° rotation!
+  // In Loupe layout, rotation happens exclusively inside the Card Inspector sheet
+  if (state.tableLayout === "loupe") {
+    cancelPendingCardTap();
+    executeSingleCardTap({ cardId, inTray, slotIndex });
+    return;
+  }
+
   if (pendingCardTap && pendingCardTap.cardId === cardId) {
     cancelPendingCardTap();
     rotateCard(cardId);
     return;
   }
 
-  // If another card had a pending single tap, flush it right away
   if (pendingCardTap) {
     const prevAction = pendingCardTap.payload;
     cancelPendingCardTap();
@@ -520,13 +947,12 @@ export function handleTeamCardPointerTap(cardEl, cardId) {
   pendingCardTap = { cardId, timerId, payload };
 }
 
-/**
- * Handles clicks on non-draggable board controls (rotate button & empty slots).
- * Draggable .game-card taps are handled directly by handleTeamCardPointerTap.
- */
 export function handleSlotOrCardTap(target) {
   const round = state.activeRound;
   if (!round || !target) return;
+
+  // Ignore clicks inside side-focus stage (handled by dedicated side-focus listeners)
+  if (target.closest("#teamSidesStage")) return;
 
   // 1. Rotation button click (instant, 0ms delay)
   const rotateBtn = target.closest('[data-action="rotate"]');
@@ -546,7 +972,14 @@ export function handleSlotOrCardTap(target) {
       executeSingleCardTap(prevAction);
     }
     const slotIdx = parseInt(emptySlotEl.getAttribute("data-slot-index"), 10);
-    placeCardIntoSlot(slotIdx);
+    if (Number.isNaN(slotIdx)) return;
+
+    if (round.selectedTrayCardId) {
+      placeCardIntoSlot(slotIdx);
+    } else if (state.tableLayout === "drawer") {
+      // Variant 1: tapping an empty slot opens the slide-up drawer targeted to this exact slot!
+      openTrayDrawer(slotIdx);
+    }
   }
 }
 
@@ -587,7 +1020,6 @@ export function shuffleTrayCards() {
   sounds.tap();
   haptics.tap();
 
-  // Ensure order visibly changes when shuffling 2+ cards
   const prevOrder = round.trayCards.map((tc) => tc.card.id).join(",");
   let nextCards = shuffle(round.trayCards);
   if (nextCards.map((tc) => tc.card.id).join(",") === prevOrder && nextCards.length >= 2) {
@@ -603,13 +1035,31 @@ export function shuffleTrayCards() {
 export function placeCardIntoSlot(slotIndex) {
   const round = state.activeRound;
   if (!round || !round.selectedTrayCardId) return;
+  placeSpecificCardIntoSlot(round.selectedTrayCardId, slotIndex);
+}
 
-  const trayIndex = round.trayCards.findIndex((tc) => tc.card.id === round.selectedTrayCardId);
+/**
+ * Places a specific tray card into a target slot (swapping out any unlocked card already there).
+ * Used by Drawer, Card Inspector quick-place, and Side-Focus tray strip.
+ */
+export function placeSpecificCardIntoSlot(cardId, slotIndex) {
+  const round = state.activeRound;
+  if (!round || !cardId || slotIndex < 0 || slotIndex > 3) return;
+
+  const existing = round.teamBoard[slotIndex];
+  if (existing && existing.isLocked) return;
+
+  const trayIndex = round.trayCards.findIndex((tc) => tc.card.id === cardId);
   if (trayIndex === -1) return;
 
   sounds.place();
   haptics.place();
+
   const [removed] = round.trayCards.splice(trayIndex, 1);
+  if (existing && existing.card) {
+    round.trayCards.push({ card: existing.card, rotation: existing.rotation });
+  }
+
   round.teamBoard[slotIndex] = {
     card: removed.card,
     rotation: removed.rotation,
@@ -618,6 +1068,21 @@ export function placeCardIntoSlot(slotIndex) {
   lastPlacedTeamCardId = removed.card.id;
   round.selectedTrayCardId = null;
 
+  saveState();
+  renderTeamGuessingScreen();
+}
+
+export function returnSlotCardToTray(slotIndex) {
+  const round = state.activeRound;
+  if (!round || slotIndex < 0 || slotIndex > 3) return;
+  const item = round.teamBoard[slotIndex];
+  if (!item || item.isLocked) return;
+
+  sounds.place();
+  haptics.place();
+  round.trayCards.push({ card: item.card, rotation: item.rotation });
+  round.teamBoard[slotIndex] = null;
+  round.selectedTrayCardId = null;
   saveState();
   renderTeamGuessingScreen();
 }
@@ -693,6 +1158,7 @@ function openPersistedAttemptModal(modalState, callbacks = {}) {
       onContinue: () => {
         round.pendingModal = null;
         round.timerPaused = false;
+        round.timerExpiredModalShown = false;
         if (isBlitzRound(round)) {
           saveState();
           const rem = typeof state.blitzRemainingSeconds === "number" ? state.blitzRemainingSeconds : 0;
@@ -762,7 +1228,9 @@ export function checkTeamSolution(callbacks = {}) {
   const round = state.activeRound;
   if (!round) return;
 
-  // Prevent double evaluation if a result modal is already pending
+  closeTimerExpiredModal();
+  closeTrayDrawer();
+
   if (round.pendingModal) {
     openPersistedAttemptModal(round.pendingModal, callbacks);
     return;
@@ -772,12 +1240,10 @@ export function checkTeamSolution(callbacks = {}) {
 
   if (round.teamBoard.some((s) => !s || !s.card)) return;
 
-  // Snapshot remaining Blitz seconds before stopping the clock
   if (isBlitzRound(round) && !state.blitzTimedOut) {
     state.blitzRemainingSeconds = Math.max(0, sandTimer.remainingSeconds);
   }
 
-  // Compare each slot
   let correctCount = 0;
   const matches = [false, false, false, false];
 
@@ -800,7 +1266,6 @@ export function checkTeamSolution(callbacks = {}) {
       round.wasFirstAttemptSuccess = true;
 
       if (round.gameMode === "hard") {
-        // Hard Mode Attempt 1 mastery: 6 + (distractorCount - 1) difficulty bonus
         const traps = Array.isArray(round.fakeCards)
           ? round.fakeCards.length
           : typeof round.distractorCount === "number"
@@ -819,7 +1284,6 @@ export function checkTeamSolution(callbacks = {}) {
           distractorCount: traps
         };
       } else if (round.gameMode === "blitz") {
-        // Match Blitz Attempt 1 mastery: 6 points + 30s added to shared bank
         round.lastRoundPoints = 6;
         state.totalScore += 6;
         const baseRem = typeof state.blitzRemainingSeconds === "number" ? state.blitzRemainingSeconds : 0;
@@ -828,7 +1292,6 @@ export function checkTeamSolution(callbacks = {}) {
         round.blitzBonusAdded = 30;
         round.pendingModal = { type: "attempt1_success_blitz", correctCount: 4, finalPoints: 6 };
       } else {
-        // Classic & Marathon: 6 points
         round.lastRoundPoints = 6;
         state.totalScore += 6;
         round.pendingModal = { type: "attempt1_success", correctCount: 4, finalPoints: 6 };
@@ -841,7 +1304,6 @@ export function checkTeamSolution(callbacks = {}) {
       }
       openPersistedAttemptModal(round.pendingModal, callbacks);
     } else {
-      // Partial on attempt 1: lock correct, return incorrect to tray
       sounds.miss();
       haptics.miss();
       for (let i = 0; i < 4; i++) {
@@ -857,6 +1319,7 @@ export function checkTeamSolution(callbacks = {}) {
       }
       round.attempt = 2;
       round.selectedTrayCardId = null;
+      round.timerExpiredModalShown = false;
       if (!isBlitzRound(round)) {
         round.timerRemaining = null;
         round.timerTotalSeconds = null;
@@ -867,8 +1330,7 @@ export function checkTeamSolution(callbacks = {}) {
       openPersistedAttemptModal(round.pendingModal, callbacks);
     }
   } else {
-    // Attempt 2 final evaluation
-    const finalPoints = correctCount; // 1 point per correct card
+    const finalPoints = correctCount;
     round.lastRoundPoints = finalPoints;
     round.wasFirstAttemptSuccess = false;
     state.totalScore += finalPoints;

@@ -12,7 +12,7 @@ const SCOPE_SLUG =
     .replace(/^_+|_+$/g, "") || "root";
 
 const CACHE_PREFIX = `udachnye-slova-so-clover-${SCOPE_SLUG}-`;
-const CACHE_NAME = `${CACHE_PREFIX}v5`;
+const CACHE_NAME = `${CACHE_PREFIX}v8`;
 
 const STATIC_CORE_FILES = [
   "./",
@@ -36,7 +36,9 @@ const STATIC_CORE_FILES = [
   "./js/timer.js",
   "./js/dragDrop.js",
   "./js/cardsData.js",
+  "./js/utils/textFit.js",
   "./js/components/cardRenderer.js",
+  "./js/components/cardInspector.js",
   "./js/components/boardRenderer.js",
   "./js/screens/setupScreen.js",
   "./js/screens/leaderScreens.js",

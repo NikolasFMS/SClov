@@ -34,6 +34,17 @@
             if (parsed && (parsed.theme === "light" || parsed.theme === "dark")) {
               theme = parsed.theme;
             }
+            if (parsed && typeof parsed === "object") {
+              var validLayouts = ["classic", "drawer", "sides", "loupe", "landscape"];
+              var layout = validLayouts.indexOf(parsed.tableLayout) !== -1 ? parsed.tableLayout : "classic";
+              var cardStyle = parsed.cardStyle === "digital" ? "digital" : "classic";
+              var smartFit = parsed.smartTextFit !== false;
+              var loupeOn = Boolean(parsed.cardLoupeEnabled || layout === "loupe");
+              document.documentElement.setAttribute("data-table-layout", layout);
+              document.documentElement.setAttribute("data-card-style", cardStyle);
+              document.documentElement.setAttribute("data-smart-text", smartFit ? "on" : "off");
+              document.documentElement.setAttribute("data-card-loupe", loupeOn ? "on" : "off");
+            }
           }
           if (!theme) {
             theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
@@ -400,29 +411,80 @@
           </div>
 
           <div class="game-stage game-stage--leader">
-            <div id="boardContainerLeader" class="clover-container clover-container--interactive"></div>
+            <div id="leaderClassicWrap" class="leader-board-wrap">
+              <div id="boardContainerLeader" class="clover-container clover-container--interactive"></div>
 
-            <!-- 4 Quick-Tap Clue Progress Chips -->
-            <div class="clue-quick-bar" role="group" aria-label="Намёки">
-              <button type="button" class="clue-chip" data-clue-edge="north" id="chipClueNorth">
-                <span class="clue-chip-dir" id="chipDirNorth">С</span>
-                <span class="clue-chip-val" id="chipValNorth">—</span>
-              </button>
-              <button type="button" class="clue-chip" data-clue-edge="east" id="chipClueEast">
-                <span class="clue-chip-dir" id="chipDirEast">В</span>
-                <span class="clue-chip-val" id="chipValEast">—</span>
-              </button>
-              <button type="button" class="clue-chip" data-clue-edge="south" id="chipClueSouth">
-                <span class="clue-chip-dir" id="chipDirSouth">Ю</span>
-                <span class="clue-chip-val" id="chipValSouth">—</span>
-              </button>
-              <button type="button" class="clue-chip" data-clue-edge="west" id="chipClueWest">
-                <span class="clue-chip-dir" id="chipDirWest">З</span>
-                <span class="clue-chip-val" id="chipValWest">—</span>
-              </button>
+              <!-- 4 Quick-Tap Clue Progress Chips -->
+              <div class="clue-quick-bar" role="group" aria-label="Намёки">
+                <button type="button" class="clue-chip" data-clue-edge="north" id="chipClueNorth">
+                  <span class="clue-chip-dir" id="chipDirNorth">С</span>
+                  <span class="clue-chip-val" id="chipValNorth">—</span>
+                </button>
+                <button type="button" class="clue-chip" data-clue-edge="east" id="chipClueEast">
+                  <span class="clue-chip-dir" id="chipDirEast">В</span>
+                  <span class="clue-chip-val" id="chipValEast">—</span>
+                </button>
+                <button type="button" class="clue-chip" data-clue-edge="south" id="chipClueSouth">
+                  <span class="clue-chip-dir" id="chipDirSouth">Ю</span>
+                  <span class="clue-chip-val" id="chipValSouth">—</span>
+                </button>
+                <button type="button" class="clue-chip" data-clue-edge="west" id="chipClueWest">
+                  <span class="clue-chip-dir" id="chipDirWest">З</span>
+                  <span class="clue-chip-val" id="chipValWest">—</span>
+                </button>
+              </div>
+              <div id="txtLeaderBoardTip" class="board-micro-tip">
+                Нажмите на лепесток, чтобы ввести намёк · Поворот карт — кнопкой в центре
+              </div>
             </div>
-            <div id="txtLeaderBoardTip" class="board-micro-tip">
-              Нажмите на лепесток, чтобы ввести намёк · Поворот карт — кнопкой в центре
+
+            <!-- Variant 3: Leader Side-by-Side Focus Carousel (active in "sides" tableLayout) -->
+            <div id="leaderSidesStage" class="sides-stage sides-stage--leader" style="display: none;">
+              <div class="sides-top-bar">
+                <div class="sides-edge-tabs" role="tablist">
+                  <button type="button" class="sides-edge-tab active" data-side-edge="north" id="btnLeaderSideNorth">↑ С</button>
+                  <button type="button" class="sides-edge-tab" data-side-edge="east" id="btnLeaderSideEast">→ В</button>
+                  <button type="button" class="sides-edge-tab" data-side-edge="south" id="btnLeaderSideSouth">↓ Ю</button>
+                  <button type="button" class="sides-edge-tab" data-side-edge="west" id="btnLeaderSideWest">← З</button>
+                </div>
+                <button type="button" id="btnLeaderSidesToggleOverview" class="btn-sides-toggle">
+                  <span id="txtLeaderSidesOverview">Весь клевер</span>
+                </button>
+              </div>
+
+              <div id="txtLeaderSideHeading" class="sides-focus-heading">Верхний намёк (Север)</div>
+
+              <div class="sides-pair-cards" id="leaderSidesPairWrap">
+                <div class="side-focus-word-card">
+                  <span class="side-focus-card-label" id="txtLeaderSideCard1Lbl">Карта 1</span>
+                  <div class="side-focus-word-val" id="txtLeaderSideWord1" data-autofit="multiline" data-fit-min="16" data-fit-max="28" data-fit-fixed="true">—</div>
+                  <button type="button" class="btn-side-rotate" id="btnLeaderSideRotate1" data-action="rotate-side-slot">
+                    ⟳ <span id="txtLeaderSideRot1">Повернуть</span>
+                  </button>
+                </div>
+                <div class="sides-pair-plus" aria-hidden="true">+</div>
+                <div class="side-focus-word-card">
+                  <span class="side-focus-card-label" id="txtLeaderSideCard2Lbl">Карта 2</span>
+                  <div class="side-focus-word-val" id="txtLeaderSideWord2" data-autofit="multiline" data-fit-min="16" data-fit-max="28" data-fit-fixed="true">—</div>
+                  <button type="button" class="btn-side-rotate" id="btnLeaderSideRotate2" data-action="rotate-side-slot">
+                    ⟳ <span id="txtLeaderSideRot2">Повернуть</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="sides-clue-input-row">
+                <button type="button" id="btnLeaderSidePrev" class="btn-sides-step" aria-label="Предыдущая">←</button>
+                <input
+                  type="text"
+                  id="inputLeaderSideClue"
+                  class="input-clue-sheet input-clue-inline"
+                  placeholder="Одно слово-ассоциация..."
+                  maxlength="25"
+                  autocomplete="off"
+                  enterkeyhint="next"
+                />
+                <button type="button" id="btnLeaderSideNext" class="btn-sides-step" aria-label="Следующая">→</button>
+              </div>
             </div>
           </div>
 
@@ -502,16 +564,49 @@
             </div>
           </div>
 
-          <div id="timerExpiredBanner" class="timer-expired-banner">
-            <span id="txtTimerExpiredNotice">Время вышло! Проверьте решение.</span>
-            <button type="button" id="btnDismissTimerBanner" class="btn-dismiss-mini" aria-label="Закрыть">✕</button>
+          <div id="landscapeHintBanner" class="landscape-hint-banner">
+            <span id="txtLandscapeHint">Поверните телефон горизонтально для полного альбомного стола</span>
           </div>
 
-          <!-- Main Tabletop: Clover Board + Tray -->
-          <div class="game-stage game-stage--team">
+          <!-- Variant 3 Quick View Switcher (Focus Corners <-> Full Clover) -->
+          <div id="teamSidesModeBar" class="team-sides-mode-bar" style="display: none;">
+            <div class="team-sides-mini-slots" id="teamSidesMiniSlots"></div>
+            <button type="button" id="btnTeamSidesToggleOverview" class="btn-sides-toggle">
+              <span id="txtTeamSidesToggle">Весь клевер</span>
+            </button>
+          </div>
+
+          <!-- Main Tabletop: Clover Board + Tray (or Drawer Bar / Side-Focus Stage) -->
+          <div class="game-stage game-stage--team" id="teamGameStage">
             <div id="boardContainerTeam" class="clover-container clover-container--team"></div>
 
-            <div class="tray-box">
+            <!-- Variant 3: Team Quadrant Focus Stage -->
+            <div id="teamSidesStage" class="sides-stage sides-stage--team" style="display: none;">
+              <div class="sides-team-clues" id="teamSidesCluesBox"></div>
+              <div class="sides-team-slot-row">
+                <button type="button" id="btnTeamSidePrevSlot" class="btn-sides-step" aria-label="Предыдущий слот">←</button>
+                <div id="teamSidesFocusSlot" class="sides-team-focus-slot"></div>
+                <button type="button" id="btnTeamSideNextSlot" class="btn-sides-step" aria-label="Следующий слот">→</button>
+              </div>
+              <div class="sides-team-slot-actions" id="teamSidesSlotActions"></div>
+              <div class="sides-team-tray-wrap">
+                <div class="tray-bar">
+                  <div class="tray-title" id="txtSidesTrayTitle">Лоток · 5 карт</div>
+                  <div class="tray-bar-actions">
+                    <button type="button" id="btnSidesShuffleTray" class="btn-tray-mini">
+                      <span id="txtSidesShuffleBtn">Перемешать</span>
+                    </button>
+                    <button type="button" id="btnSidesResetTray" class="btn-tray-mini">
+                      <span id="txtSidesResetBtn">Сброс</span>
+                    </button>
+                  </div>
+                </div>
+                <div id="teamSidesTrayStrip" class="sides-team-tray-strip"></div>
+              </div>
+            </div>
+
+            <!-- Standard / Loupe / Landscape Tray Box -->
+            <div class="tray-box" id="teamInlineTrayBox">
               <div class="tray-bar">
                 <div class="tray-title" id="txtTrayTitle">Лоток · 5 карт</div>
                 <div class="tray-bar-actions">
@@ -524,6 +619,17 @@
                 </div>
               </div>
               <div id="trayCardsContainer" class="tray-cards-row"></div>
+            </div>
+
+            <!-- Variant 1: Slide-Up Tray Drawer Trigger Bar -->
+            <div id="trayDrawerTriggerBar" class="tray-drawer-bar" style="display: none;">
+              <button type="button" id="btnOpenTrayDrawer" class="btn-open-tray-drawer">
+                <span class="tray-drawer-bar-label" id="txtDrawerBarTitle">Лоток · 5 карт</span>
+                <span class="tray-drawer-bar-cta" id="txtDrawerBarCta">Открыть лоток ▲</span>
+              </button>
+              <button type="button" id="btnDrawerBarReset" class="btn-tray-mini btn-drawer-reset">
+                <span id="txtDrawerBarReset">Сброс</span>
+              </button>
             </div>
           </div>
 
@@ -681,6 +787,85 @@
     </div>
 
     <!-- ==================================================================
+         MODAL: SAND TIMER EXPIRED
+         ================================================================== -->
+    <div id="modalTimerExpired" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="titleTimerExpiredModal">
+      <div class="modal-window modal-result-window modal-timer-expired">
+        <div class="result-modal-icon timer-expired-pulse" aria-hidden="true">⏰</div>
+        <h3 id="titleTimerExpiredModal" class="attempt-modal-title">Время вышло!</h3>
+        <p id="descTimerExpiredModal" class="attempt-modal-desc">
+          Песочные часы истекли. Добавьте +30 секунд или проверьте текущую расстановку.
+        </p>
+        <div class="timer-modal-actions">
+          <button type="button" id="btnTimerModalCheck" class="btn-action-primary" style="display: none;">
+            <span id="txtTimerModalCheck">Проверить решение</span>
+          </button>
+          <div class="timer-modal-row">
+            <button type="button" id="btnTimerModalAdd30" class="btn-dock-secondary">
+              <span id="txtTimerModalAdd30">+30с</span>
+            </button>
+            <button type="button" id="btnTimerModalAck" class="btn-action-primary">
+              <span id="txtTimerModalAck">К полю</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================================================================
+         MODAL: SLIDE-UP TRAY DRAWER SHEET (Variant 1: Drawer Layout)
+         ================================================================== -->
+    <div id="modalTrayDrawer" class="modal-backdrop modal-backdrop--sheet">
+      <div class="modal-window modal-sheet modal-tray-drawer">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="modal-header modal-header--compact">
+          <div class="drawer-header-info">
+            <div class="modal-title" id="txtTrayDrawerTitle">Лоток · 5 карт</div>
+            <div class="drawer-header-clues" id="txtTrayDrawerClues" style="display: none;"></div>
+          </div>
+          <div class="drawer-header-actions">
+            <button type="button" id="btnDrawerShuffle" class="btn-tray-mini">
+              <span id="txtDrawerShuffleBtn">Перемешать</span>
+            </button>
+            <button type="button" class="btn-modal-close" id="btnCloseTrayDrawer" aria-label="Закрыть">&times;</button>
+          </div>
+        </div>
+        <div class="modal-body drawer-cards-body scroll-area">
+          <div id="drawerTrayCardsContainer" class="drawer-cards-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================================================================
+         MODAL: CARD LOUPE INSPECTOR (Variant 4 + Toggleable Loupe)
+         ================================================================== -->
+    <div id="modalCardInspector" class="modal-backdrop modal-backdrop--sheet">
+      <div class="modal-window modal-sheet modal-inspector-window">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="modal-header modal-header--compact">
+          <div class="modal-title" id="txtInspectorTitle">Просмотр карты</div>
+          <button type="button" class="btn-modal-close" id="btnCloseCardInspector" aria-label="Закрыть">&times;</button>
+        </div>
+        <div class="modal-body inspector-body">
+          <div id="inspectorCardStage" class="inspector-card-stage"></div>
+          <div id="inspectorSlotPicker" class="inspector-slot-picker" style="display: none;">
+            <div id="txtInspectorPlaceInto" class="inspector-slot-label">Поставить в слот:</div>
+            <div id="inspectorSlotsGrid" class="inspector-slots-grid"></div>
+          </div>
+          <div id="inspectorLockedNote" class="inspector-locked-note" style="display: none;"></div>
+        </div>
+        <div class="modal-footer modal-footer--sheet" id="inspectorFooterActions">
+          <button type="button" id="btnInspectorReturnTray" class="btn-dock-secondary" style="display: none;">
+            <span id="txtInspectorReturnTray">Убрать в лоток</span>
+          </button>
+          <button type="button" id="btnInspectorRotate" class="btn-action-primary">
+            ⟳ <span id="txtInspectorRotate">Повернуть 90°</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================================================================
          MODAL: EXIT / NEW GAME CONFIRMATION (Triggered from Header Logo)
          ================================================================== -->
     <div id="modalConfirmReset" class="modal-backdrop">
@@ -791,6 +976,84 @@
                 <button type="button" id="btnLangRu" class="segmented-btn active">Русский</button>
                 <button type="button" id="btnLangEn" class="segmented-btn">English</button>
               </div>
+            </div>
+
+            <!-- Display, Card Style & Table Layout Options (All 5 Variants + Smart Text Fit) -->
+            <div class="settings-section-divider" id="txtDisplaySectionTitle">Отображение карт и стола</div>
+
+            <!-- Smart Auto-Fit Text Toggle -->
+            <div class="settings-row">
+              <div class="prefs-info">
+                <span class="prefs-title" id="txtSmartTextFitLabel">Умный размер текста</span>
+                <span class="prefs-desc" id="txtSmartTextFitDesc">Подбирает шрифт под длину слова без обрезания «...»</span>
+              </div>
+              <button
+                type="button"
+                id="btnToggleSmartText"
+                class="toggle-switch active"
+                role="switch"
+                aria-checked="true"
+                aria-labelledby="txtSmartTextFitLabel"
+              >
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
+
+            <!-- Card Style Selector (Variant 2: Classic Paper vs Digital Horizontal) -->
+            <div class="settings-row settings-row--stacked">
+              <div class="prefs-info">
+                <span class="prefs-title" id="txtCardStyleLabel">Стиль карточек</span>
+                <span class="prefs-desc" id="txtCardStyleDesc">Цифровые показывают текст горизонтально и оставляют 2 рабочих слова на клевере</span>
+              </div>
+              <div class="segmented-control" role="group" aria-labelledby="txtCardStyleLabel">
+                <button type="button" id="btnCardStyleClassic" class="segmented-btn active">Бумажные (4 грани)</button>
+                <button type="button" id="btnCardStyleDigital" class="segmented-btn">Цифровые (гориз.)</button>
+              </div>
+            </div>
+
+            <!-- Table Layout Selector (Classic + Variants 1, 3, 4, 5) -->
+            <div class="settings-row settings-row--stacked">
+              <span class="prefs-title" id="txtTableLayoutLabel">Раскладка стола</span>
+              <div class="layout-options-grid" role="radiogroup" aria-labelledby="txtTableLayoutLabel">
+                <button type="button" class="layout-opt-card active" data-table-layout="classic" id="btnLayoutClassic">
+                  <span class="layout-opt-title" id="txtLayoutClassicTitle">Классика</span>
+                  <span class="layout-opt-sub" id="txtLayoutClassicSub">Клевер и лоток вместе</span>
+                </button>
+                <button type="button" class="layout-opt-card" data-table-layout="drawer" id="btnLayoutDrawer">
+                  <span class="layout-opt-title" id="txtLayoutDrawerTitle">Шторка лотка</span>
+                  <span class="layout-opt-sub" id="txtLayoutDrawerSub">Крупный клевер + выдвижной лоток</span>
+                </button>
+                <button type="button" class="layout-opt-card" data-table-layout="sides" id="btnLayoutSides">
+                  <span class="layout-opt-title" id="txtLayoutSidesTitle">По сторонам</span>
+                  <span class="layout-opt-sub" id="txtLayoutSidesSub">Крупный фокус по 1 паре / углу</span>
+                </button>
+                <button type="button" class="layout-opt-card" data-table-layout="loupe" id="btnLayoutLoupe">
+                  <span class="layout-opt-title" id="txtLayoutLoupeTitle">Лупа + карусель</span>
+                  <span class="layout-opt-sub" id="txtLayoutLoupeSub">Инспектор 🔍 и крупная лента</span>
+                </button>
+                <button type="button" class="layout-opt-card layout-opt-card--full" data-table-layout="landscape" id="btnLayoutLandscape">
+                  <span class="layout-opt-title" id="txtLayoutLandscapeTitle">Альбомный стол</span>
+                  <span class="layout-opt-sub" id="txtLayoutLandscapeSub">Клевер слева, лоток справа</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Independent Card Loupe Toggle -->
+            <div class="settings-row">
+              <div class="prefs-info">
+                <span class="prefs-title" id="txtCardLoupeLabel">Кнопка лупы на картах</span>
+                <span class="prefs-desc" id="txtCardLoupeDesc">Показывает кнопку 🔍 для крупного просмотра любой карты</span>
+              </div>
+              <button
+                type="button"
+                id="btnToggleCardLoupe"
+                class="toggle-switch"
+                role="switch"
+                aria-checked="false"
+                aria-labelledby="txtCardLoupeLabel"
+              >
+                <span class="toggle-knob"></span>
+              </button>
             </div>
 
             <!-- Rules Shortcut inside Settings -->

@@ -1,7 +1,8 @@
 /**
  * Leader Screens Controller
  * Handles leader privacy gate, interactive 4-leaf clover board,
- * quick clue progress chips, and the mobile-friendly Focus Clue Editor sheet.
+ * quick clue progress chips, Focus Clue Editor sheet,
+ * and Variant 3 Side-by-Side Focus Carousel ("sides" layout).
  */
 import { state, saveState, getT } from "../state.js";
 import { renderCloverBoard } from "../components/boardRenderer.js";
@@ -12,15 +13,26 @@ import {
   getEffectiveDistractorCount,
   shuffle
 } from "../gameLogic.js";
+import { scheduleSmartTextFit } from "../utils/textFit.js";
 import { sounds } from "../audio.js";
 import { haptics } from "../haptics.js";
 import { sandTimer } from "../timer.js";
 
 const EDGES = ["north", "east", "south", "west"];
+const EDGE_SLOT_INDICES = {
+  north: [0, 1],
+  east: [1, 3],
+  south: [2, 3],
+  west: [0, 2]
+};
 
 let lastRotatedLeaderCardId = null;
 let lastLeaderCardTap = { cardId: null, time: 0 };
 let activeClueEdge = null;
+
+// Variant 3 ("sides") Leader Focus Carousel state
+let leaderFocusEdge = "north";
+let leaderSidesOverviewMode = false;
 
 function formatHearts(lives, maxLives) {
   const filled = Math.max(0, Math.min(maxLives, lives));
@@ -32,6 +44,110 @@ function getEdgeDirectionLabel(edge, t) {
   if (edge === "east") return t.lblEast;
   if (edge === "south") return t.lblSouth;
   return t.lblWest;
+}
+
+export function resetLeaderViewSession() {
+  leaderFocusEdge = "north";
+  leaderSidesOverviewMode = false;
+}
+
+export function setLeaderFocusEdge(edge) {
+  if (!EDGES.includes(edge)) return;
+  leaderFocusEdge = edge;
+  renderLeaderWritingScreen();
+}
+
+export function stepLeaderFocusEdge(delta = 1) {
+  const idx = EDGES.indexOf(leaderFocusEdge);
+  leaderFocusEdge = EDGES[(idx + (delta >= 0 ? 1 : 3)) % 4];
+  renderLeaderWritingScreen();
+}
+
+export function toggleLeaderSidesOverview() {
+  leaderSidesOverviewMode = !leaderSidesOverviewMode;
+  renderLeaderWritingScreen();
+}
+
+export function handleLeaderSideClueInput(rawValue) {
+  const round = state.activeRound;
+  if (!round) return;
+  round.clues[leaderFocusEdge] = String(rawValue || "").trim();
+  saveState();
+  syncLeaderSideTabsAndButtons();
+  validateLeaderInputs(false);
+}
+
+export function rotateLeaderSideSlot(whichSlot) {
+  const round = state.activeRound;
+  if (!round) return;
+  const pairSlots = EDGE_SLOT_INDICES[leaderFocusEdge] || [0, 1];
+  const slotIdx = pairSlots[whichSlot === 2 ? 1 : 0];
+  const item = round.secretBoard?.[slotIdx];
+  if (item && item.card) {
+    rotateLeaderCard(item.card.id);
+  }
+}
+
+function syncLeaderSideTabsAndButtons() {
+  const t = getT();
+  const round = state.activeRound;
+  if (!round) return;
+
+  const tabMeta = [
+    { edge: "north", id: "btnLeaderSideNorth", label: `↑ ${t.dirShortNorth}` },
+    { edge: "east", id: "btnLeaderSideEast", label: `→ ${t.dirShortEast}` },
+    { edge: "south", id: "btnLeaderSideSouth", label: `↓ ${t.dirShortSouth}` },
+    { edge: "west", id: "btnLeaderSideWest", label: `← ${t.dirShortWest}` }
+  ];
+
+  tabMeta.forEach(({ edge, id, label }) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const filled = Boolean((round.clues[edge] || "").trim());
+    el.textContent = filled ? `${label} ✓` : label;
+    el.classList.toggle("active", edge === leaderFocusEdge);
+    el.classList.toggle("filled", filled);
+  });
+}
+
+function renderLeaderSidesStage() {
+  const t = getT();
+  const round = state.activeRound;
+  if (!round) return;
+
+  const pairs = getBoardEdgePairs(round.secretBoard, state.lang);
+  const currentPair = pairs[leaderFocusEdge] || ["—", "—"];
+  const pairSlots = EDGE_SLOT_INDICES[leaderFocusEdge] || [0, 1];
+
+  setText("txtLeaderSideHeading", getEdgeDirectionLabel(leaderFocusEdge, t));
+  setText("txtLeaderSidesOverview", t.sidesBtnOverview);
+  setText("txtLeaderSideCard1Lbl", t.sidesLeaderCardHint(pairSlots[0] + 1));
+  setText("txtLeaderSideCard2Lbl", t.sidesLeaderCardHint(pairSlots[1] + 1));
+  setText("txtLeaderSideWord1", currentPair[0]);
+  setText("txtLeaderSideWord2", currentPair[1]);
+  setText("txtLeaderSideRot1", t.sidesRotateCard);
+  setText("txtLeaderSideRot2", t.sidesRotateCard);
+
+  const btnRot1 = document.getElementById("btnLeaderSideRotate1");
+  const btnRot2 = document.getElementById("btnLeaderSideRotate2");
+  if (btnRot1) btnRot1.setAttribute("data-side-slot", "1");
+  if (btnRot2) btnRot2.setAttribute("data-side-slot", "2");
+
+  const inputEl = document.getElementById("inputLeaderSideClue");
+  if (inputEl) {
+    inputEl.placeholder = t.clueInputPlaceholder;
+    const currentVal = round.clues[leaderFocusEdge] || "";
+    if (document.activeElement !== inputEl || inputEl.value !== currentVal) {
+      inputEl.value = currentVal;
+    }
+  }
+
+  syncLeaderSideTabsAndButtons();
+
+  const stageEl = document.getElementById("leaderSidesStage");
+  if (stageEl) {
+    scheduleSmartTextFit(stageEl, state.smartTextFit !== false);
+  }
 }
 
 export function renderLeaderIntroScreen() {
@@ -78,46 +194,81 @@ export function renderLeaderWritingScreen() {
   setText("txtLeaderNameBadge", round.leaderName);
   setText("txtLeaderHudScore", t.scoreShort(state.totalScore));
 
-  // Render interactive clover board for leader (tappable leaves + rotatable cards)
-  const boardEl = document.getElementById("boardContainerLeader");
-  const rotatedId = lastRotatedLeaderCardId;
-  lastRotatedLeaderCardId = null;
+  const isSidesLayout = state.tableLayout === "sides";
+  const showSidesFocus = isSidesLayout && !leaderSidesOverviewMode;
 
-  renderCloverBoard(
-    boardEl,
-    {
-      slots: round.secretBoard,
-      clues: round.clues,
-      showWordPreviews: true,
-      canInteract: true,
-      isLeaderMode: true,
-      justRotatedCardId: rotatedId
-    },
-    state
-  );
+  const classicWrap = document.getElementById("leaderClassicWrap");
+  const sidesStage = document.getElementById("leaderSidesStage");
 
-  // Sync 4 Quick-Tap Clue Progress Chips
-  const chipConfigs = [
-    { edge: "north", chipId: "chipClueNorth", valId: "chipValNorth", dirId: "chipDirNorth", shortLabel: t.dirShortNorth },
-    { edge: "east", chipId: "chipClueEast", valId: "chipValEast", dirId: "chipDirEast", shortLabel: t.dirShortEast },
-    { edge: "south", chipId: "chipClueSouth", valId: "chipValSouth", dirId: "chipDirSouth", shortLabel: t.dirShortSouth },
-    { edge: "west", chipId: "chipClueWest", valId: "chipValWest", dirId: "chipDirWest", shortLabel: t.dirShortWest }
-  ];
+  if (classicWrap) classicWrap.style.display = showSidesFocus ? "none" : "flex";
+  if (sidesStage) sidesStage.style.display = showSidesFocus ? "flex" : "none";
 
-  chipConfigs.forEach(({ edge, chipId, valId, dirId, shortLabel }) => {
-    const val = (round.clues[edge] || "").trim();
-    const chipEl = document.getElementById(chipId);
-    if (chipEl) {
-      chipEl.classList.toggle("filled", Boolean(val));
-      chipEl.classList.toggle("active", activeClueEdge === edge);
+  // Show a return-to-focus button inside classic overview when user toggled overview from "sides"
+  let returnFocusBtn = document.getElementById("btnLeaderReturnSidesFocus");
+  if (isSidesLayout && leaderSidesOverviewMode && classicWrap) {
+    if (!returnFocusBtn) {
+      returnFocusBtn = document.createElement("button");
+      returnFocusBtn.type = "button";
+      returnFocusBtn.id = "btnLeaderReturnSidesFocus";
+      returnFocusBtn.className = "btn-sides-return-banner";
+      returnFocusBtn.addEventListener("click", () => {
+        sounds.tap();
+        haptics.tap();
+        leaderSidesOverviewMode = false;
+        renderLeaderWritingScreen();
+      });
+      classicWrap.insertBefore(returnFocusBtn, classicWrap.firstChild);
     }
-    setText(dirId, shortLabel);
-    setText(valId, val || "—");
-  });
+    returnFocusBtn.textContent = `← ${t.sidesBtnFocus}`;
+    returnFocusBtn.style.display = "inline-flex";
+  } else if (returnFocusBtn) {
+    returnFocusBtn.style.display = "none";
+  }
 
-  // If the Focus Clue Editor sheet is currently open (e.g. after lang switch or card rotate), refresh it too
-  if (isClueEditorOpen() && activeClueEdge) {
-    renderClueEditorContent(false);
+  if (showSidesFocus) {
+    renderLeaderSidesStage();
+  } else {
+    // Render interactive clover board for leader (tappable leaves + rotatable cards)
+    const boardEl = document.getElementById("boardContainerLeader");
+    const rotatedId = lastRotatedLeaderCardId;
+    lastRotatedLeaderCardId = null;
+
+    renderCloverBoard(
+      boardEl,
+      {
+        slots: round.secretBoard,
+        clues: round.clues,
+        showWordPreviews: true,
+        canInteract: true,
+        isLeaderMode: true,
+        justRotatedCardId: rotatedId
+      },
+      state
+    );
+
+    // Sync 4 Quick-Tap Clue Progress Chips
+    const chipConfigs = [
+      { edge: "north", chipId: "chipClueNorth", valId: "chipValNorth", dirId: "chipDirNorth", shortLabel: t.dirShortNorth },
+      { edge: "east", chipId: "chipClueEast", valId: "chipValEast", dirId: "chipDirEast", shortLabel: t.dirShortEast },
+      { edge: "south", chipId: "chipClueSouth", valId: "chipValSouth", dirId: "chipDirSouth", shortLabel: t.dirShortSouth },
+      { edge: "west", chipId: "chipClueWest", valId: "chipValWest", dirId: "chipDirWest", shortLabel: t.dirShortWest }
+    ];
+
+    chipConfigs.forEach(({ edge, chipId, valId, dirId, shortLabel }) => {
+      const val = (round.clues[edge] || "").trim();
+      const chipEl = document.getElementById(chipId);
+      if (chipEl) {
+        chipEl.classList.toggle("filled", Boolean(val));
+        chipEl.classList.toggle("active", activeClueEdge === edge);
+      }
+      setText(dirId, shortLabel);
+      setText(valId, val || "—");
+    });
+
+    // If the Focus Clue Editor sheet is currently open (e.g. after lang switch or card rotate), refresh it too
+    if (isClueEditorOpen() && activeClueEdge) {
+      renderClueEditorContent(false);
+    }
   }
 
   validateLeaderInputs(false);
@@ -330,6 +481,7 @@ export function rerollLeaderCards(onAutoReset) {
   round.fakeCard = fakeCard;
   round.clues = { north: "", east: "", south: "", west: "" };
   round.wordsCommitted = false;
+  leaderFocusEdge = "north";
 
   saveState();
   renderLeaderWritingScreen();
@@ -340,7 +492,7 @@ export function rerollLeaderCards(onAutoReset) {
 }
 
 export function handleLeaderCardTap(cardId) {
-  if (!cardId) return;
+  if (!cardId || state.tableLayout === "loupe") return;
   const now = Date.now();
   if (lastLeaderCardTap.cardId === cardId && now - lastLeaderCardTap.time < 320) {
     lastLeaderCardTap = { cardId: null, time: 0 };
@@ -405,6 +557,7 @@ export function finishLeaderWriting(onComplete) {
   round.teamBoard = [null, null, null, null];
   round.selectedTrayCardId = null;
   round.attempt = 1;
+  round.timerExpiredModalShown = false;
 
   saveState();
   if (typeof onComplete === "function") {

@@ -9,7 +9,17 @@
 
 import { sounds } from "./audio.js";
 import { haptics } from "./haptics.js";
-import { state, saveState, syncSelectedDecksWithAvailable, getT, applyTheme } from "./state.js";
+import {
+  state,
+  saveState,
+  syncSelectedDecksWithAvailable,
+  getT,
+  applyTheme,
+  applyDisplaySettings,
+  isCardLoupeActive,
+  VALID_TABLE_LAYOUTS,
+  VALID_CARD_STYLES
+} from "./state.js";
 import { AVAILABLE_DECKS, getSelectedDecks, discoverExtraDecks } from "./decks.js";
 import {
   generateRoundCards,
@@ -20,12 +30,26 @@ import {
 } from "./gameLogic.js";
 import { sandTimer } from "./timer.js";
 import { initDragAndDrop } from "./dragDrop.js";
+import { bindSmartTextResizeListener, scheduleSmartTextFit } from "./utils/textFit.js";
+import {
+  openCardInspector,
+  closeCardInspector,
+  isCardInspectorOpen,
+  renderCardInspector,
+  bindCardInspectorEvents
+} from "./components/cardInspector.js";
 
 // Screen Controllers
 import { renderSetupScreen, setDeckSearchQuery, hasSavedMatch } from "./screens/setupScreen.js";
 import {
   renderLeaderIntroScreen,
   renderLeaderWritingScreen,
+  resetLeaderViewSession,
+  setLeaderFocusEdge,
+  stepLeaderFocusEdge,
+  toggleLeaderSidesOverview,
+  handleLeaderSideClueInput,
+  rotateLeaderSideSlot,
   openClueEditor,
   closeClueEditor,
   handleClueSheetInput,
@@ -39,6 +63,7 @@ import {
 import {
   renderTeamHandoffScreen,
   renderTeamGuessingScreen,
+  resetTeamViewSession,
   startTeamGuessingPhase,
   stopTeamGuessingPhase,
   persistTimerSnapshot,
@@ -50,8 +75,22 @@ import {
   rotateCard,
   shuffleTrayCards,
   resetBoardToTray,
+  placeSpecificCardIntoSlot,
+  returnSlotCardToTray,
   checkTeamSolution,
-  restorePendingAttemptModal
+  restorePendingAttemptModal,
+  isTimerExpiredModalOpen,
+  closeTimerExpiredModal,
+  handleTimerModalAdd30,
+  handleTimerModalCheck,
+  isTrayDrawerOpen,
+  openTrayDrawer,
+  closeTrayDrawer,
+  handleDrawerCardClick,
+  setTeamFocusSlot,
+  stepTeamFocusSlot,
+  toggleTeamSidesOverview,
+  handleSidesTrayCardTap
 } from "./screens/teamScreens.js";
 import {
   renderSummaryScreen,
@@ -155,10 +194,11 @@ export function switchScreen(screenId, options = {}) {
   const { animate = true } = options;
   const prevScreenId = state.screen;
 
-  // Close clue sheet if open before switching screens
-  if (isClueEditorOpen()) {
-    closeClueEditor();
-  }
+  // Close overlay sheets/modals before switching screens
+  if (isClueEditorOpen()) closeClueEditor();
+  if (isCardInspectorOpen()) closeCardInspector();
+  if (isTrayDrawerOpen()) closeTrayDrawer();
+  if (isTimerExpiredModalOpen()) closeTimerExpiredModal();
 
   // If leaving team guessing, snapshot & pause the sand timer
   if (prevScreenId === "screenTeamGuessing" && screenId !== "screenTeamGuessing") {
@@ -215,6 +255,7 @@ export function switchScreen(screenId, options = {}) {
   }
 
   renderCurrentScreen();
+  scheduleSmartTextFit(document, state.smartTextFit !== false);
 }
 
 export function renderCurrentScreen() {
@@ -286,6 +327,8 @@ export function resumeSavedMatch() {
 }
 
 export function setupRound(roundIndex) {
+  resetLeaderViewSession();
+  resetTeamViewSession();
   state.currentRoundIndex = roundIndex;
   const isMarathon = state.gameMode === "marathon";
   const totalRounds = isMarathon ? null : state.players.length * state.roundsPerPlayer;
@@ -326,6 +369,7 @@ export function setupRound(roundIndex) {
     wasFirstAttemptSuccess: false,
     lostLife: false,
     blitzBonusAdded: 0,
+    timerExpiredModalShown: false,
     summaryViewMode: "secret"
   };
 
@@ -408,6 +452,7 @@ let pwaUiController = null;
 export function syncSettingsModalUI() {
   const t = getT();
   applyTheme(state.theme);
+  applyDisplaySettings(state);
 
   const btnSettings = document.getElementById("btnOpenSettings");
   if (btnSettings) {
@@ -438,6 +483,35 @@ export function syncSettingsModalUI() {
   const btnEn = document.getElementById("btnLangEn");
   if (btnRu) btnRu.classList.toggle("active", state.lang !== "en");
   if (btnEn) btnEn.classList.toggle("active", state.lang === "en");
+
+  // Display, Card Style & Table Layout controls
+  const btnSmartText = document.getElementById("btnToggleSmartText");
+  if (btnSmartText) {
+    const smartOn = state.smartTextFit !== false;
+    btnSmartText.classList.toggle("active", smartOn);
+    btnSmartText.setAttribute("aria-checked", smartOn ? "true" : "false");
+  }
+
+  const btnStyleClassic = document.getElementById("btnCardStyleClassic");
+  const btnStyleDigital = document.getElementById("btnCardStyleDigital");
+  if (btnStyleClassic) btnStyleClassic.classList.toggle("active", state.cardStyle !== "digital");
+  if (btnStyleDigital) btnStyleDigital.classList.toggle("active", state.cardStyle === "digital");
+
+  const activeLayout = VALID_TABLE_LAYOUTS.includes(state.tableLayout) ? state.tableLayout : "classic";
+  document.querySelectorAll(".layout-opt-card[data-table-layout]").forEach((btn) => {
+    const isMatch = btn.getAttribute("data-table-layout") === activeLayout;
+    btn.classList.toggle("active", isMatch);
+    btn.setAttribute("aria-checked", isMatch ? "true" : "false");
+  });
+
+  const btnCardLoupe = document.getElementById("btnToggleCardLoupe");
+  if (btnCardLoupe) {
+    const loupeOn = isCardLoupeActive(state);
+    const forcedByLayout = activeLayout === "loupe";
+    btnCardLoupe.classList.toggle("active", loupeOn);
+    btnCardLoupe.setAttribute("aria-checked", loupeOn ? "true" : "false");
+    btnCardLoupe.disabled = forcedByLayout;
+  }
 }
 
 export function updateLanguageUI() {
@@ -469,6 +543,29 @@ export function updateLanguageUI() {
   setText("btnThemeDark", t.themeDark);
   setText("btnThemeLight", t.themeLight);
   setText("txtLangLabel", t.langLabel);
+
+  // Display / Card Style / Table Layout Settings labels
+  setText("txtDisplaySectionTitle", t.displaySectionTitle);
+  setText("txtSmartTextFitLabel", t.smartTextFitLabel);
+  setText("txtSmartTextFitDesc", t.smartTextFitDesc);
+  setText("txtCardStyleLabel", t.cardStyleLabel);
+  setText("txtCardStyleDesc", t.cardStyleDesc);
+  setText("btnCardStyleClassic", t.cardStyleClassic);
+  setText("btnCardStyleDigital", t.cardStyleDigital);
+  setText("txtTableLayoutLabel", t.tableLayoutLabel);
+  setText("txtLayoutClassicTitle", t.layoutClassicTitle);
+  setText("txtLayoutClassicSub", t.layoutClassicSub);
+  setText("txtLayoutDrawerTitle", t.layoutDrawerTitle);
+  setText("txtLayoutDrawerSub", t.layoutDrawerSub);
+  setText("txtLayoutSidesTitle", t.layoutSidesTitle);
+  setText("txtLayoutSidesSub", t.layoutSidesSub);
+  setText("txtLayoutLoupeTitle", t.layoutLoupeTitle);
+  setText("txtLayoutLoupeSub", t.layoutLoupeSub);
+  setText("txtLayoutLandscapeTitle", t.layoutLandscapeTitle);
+  setText("txtLayoutLandscapeSub", t.layoutLandscapeSub);
+  setText("txtCardLoupeLabel", t.cardLoupeToggleLabel);
+  setText("txtCardLoupeDesc", t.cardLoupeToggleDesc);
+
   setText("txtSettingsRulesBtn", t.settingsRulesBtn);
   setText("txtInstallSectionTitle", t.installSectionTitle);
   setText("txtInstallSectionDesc", t.installSectionDesc);
@@ -579,7 +676,14 @@ export function updateLanguageUI() {
   if (btnShuffle) btnShuffle.title = t.shuffleTrayTooltip;
   setText("txtResetTrayBtn", t.btnResetTray);
   setText("btnTimerAdd30", t.timerAdd30s);
-  setText("txtTimerExpiredNotice", t.timerTimesUpDesc);
+  setText("txtLandscapeHint", t.landscapeHint);
+
+  // Timer Expired Modal
+  setText("titleTimerExpiredModal", t.timerTimesUpTitle);
+  setText("descTimerExpiredModal", t.timerTimesUpDesc);
+  setText("txtTimerModalAdd30", t.timerAdd30s);
+  setText("txtTimerModalAck", t.timerModalAck);
+  setText("txtTimerModalCheck", t.timerModalCheck);
 
   // Summary
   setText("txtSumRoundPtsLabel", t.sumRoundPtsLabel);
@@ -621,6 +725,9 @@ export function updateLanguageUI() {
 
   renderRulesContent();
   renderCurrentScreen();
+  if (isCardInspectorOpen()) {
+    renderCardInspector();
+  }
 }
 
 function setText(id, val) {
@@ -833,6 +940,66 @@ export function setupEventListeners() {
       state.lang = "en";
       saveState();
       updateLanguageUI();
+    });
+  }
+
+  // Display, Card Style & Table Layout Settings
+  const applyDisplayChange = () => {
+    saveState();
+    syncSettingsModalUI();
+    renderCurrentScreen();
+    if (isCardInspectorOpen()) {
+      renderCardInspector();
+    }
+    scheduleSmartTextFit(document, state.smartTextFit !== false);
+  };
+
+  const btnToggleSmartText = document.getElementById("btnToggleSmartText");
+  if (btnToggleSmartText) {
+    btnToggleSmartText.addEventListener("click", () => {
+      sounds.tap();
+      haptics.tap();
+      state.smartTextFit = state.smartTextFit === false;
+      applyDisplayChange();
+    });
+  }
+
+  const bindCardStyleBtn = (btnId, styleName) => {
+    const el = document.getElementById(btnId);
+    if (!el) return;
+    el.addEventListener("click", () => {
+      if (!VALID_CARD_STYLES.includes(styleName) || state.cardStyle === styleName) return;
+      sounds.tap();
+      haptics.tap();
+      state.cardStyle = styleName;
+      applyDisplayChange();
+    });
+  };
+  bindCardStyleBtn("btnCardStyleClassic", "classic");
+  bindCardStyleBtn("btnCardStyleDigital", "digital");
+
+  document.querySelectorAll(".layout-opt-card[data-table-layout]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextLayout = btn.getAttribute("data-table-layout");
+      if (!VALID_TABLE_LAYOUTS.includes(nextLayout) || state.tableLayout === nextLayout) return;
+      sounds.tap();
+      haptics.tap();
+      if (state.tableLayout === "drawer" && nextLayout !== "drawer") {
+        closeTrayDrawer();
+      }
+      state.tableLayout = nextLayout;
+      applyDisplayChange();
+    });
+  });
+
+  const btnToggleCardLoupe = document.getElementById("btnToggleCardLoupe");
+  if (btnToggleCardLoupe) {
+    btnToggleCardLoupe.addEventListener("click", () => {
+      if (state.tableLayout === "loupe") return;
+      sounds.tap();
+      haptics.tap();
+      state.cardLoupeEnabled = !state.cardLoupeEnabled;
+      applyDisplayChange();
     });
   }
 
@@ -1161,10 +1328,42 @@ export function setupEventListeners() {
     });
   }
 
-  // Leader Writing: Tappable Leaves, Quick Clue Chips, and Card Rotation
+  // Leader Writing: Loupe, Tappable Leaves, Quick Clue Chips, Side-Focus Carousel, and Card Rotation
   const leaderScreen = document.getElementById("screenLeaderWriting");
   if (leaderScreen) {
     leaderScreen.addEventListener("click", (e) => {
+      const inspectBtn = e.target.closest('[data-action="inspect-card"]');
+      if (inspectBtn) {
+        e.stopPropagation();
+        const cardId = inspectBtn.getAttribute("data-card-id");
+        if (cardId) {
+          openCardInspector({
+            cardId,
+            context: "leader",
+            onRotate: rotateLeaderCard
+          });
+        }
+        return;
+      }
+
+      const sideTab = e.target.closest(".sides-edge-tab[data-side-edge]");
+      if (sideTab) {
+        const edge = sideTab.getAttribute("data-side-edge");
+        if (edge) {
+          sounds.tap();
+          haptics.tap();
+          setLeaderFocusEdge(edge);
+        }
+        return;
+      }
+
+      const sideRotBtn = e.target.closest('[data-action="rotate-side-slot"]');
+      if (sideRotBtn) {
+        const which = parseInt(sideRotBtn.getAttribute("data-side-slot"), 10);
+        rotateLeaderSideSlot(which === 2 ? 2 : 1);
+        return;
+      }
+
       const leafBtn = e.target.closest('[data-action="edit-clue"]');
       if (leafBtn) {
         const edge = leafBtn.getAttribute("data-edge");
@@ -1201,6 +1400,49 @@ export function setupEventListeners() {
           const edge = leafBtn.getAttribute("data-edge");
           if (edge) openClueEditor(edge);
         }
+      }
+    });
+  }
+
+  // Variant 3: Leader Side-by-Side Focus Carousel controls
+  const btnLeaderSidesOverview = document.getElementById("btnLeaderSidesToggleOverview");
+  if (btnLeaderSidesOverview) {
+    btnLeaderSidesOverview.addEventListener("click", () => {
+      sounds.tap();
+      haptics.tap();
+      toggleLeaderSidesOverview();
+    });
+  }
+
+  const btnLeaderSidePrev = document.getElementById("btnLeaderSidePrev");
+  if (btnLeaderSidePrev) {
+    btnLeaderSidePrev.addEventListener("click", () => {
+      sounds.tap();
+      haptics.tap();
+      stepLeaderFocusEdge(-1);
+    });
+  }
+
+  const btnLeaderSideNext = document.getElementById("btnLeaderSideNext");
+  if (btnLeaderSideNext) {
+    btnLeaderSideNext.addEventListener("click", () => {
+      sounds.tap();
+      haptics.tap();
+      stepLeaderFocusEdge(1);
+    });
+  }
+
+  const inputLeaderSideClue = document.getElementById("inputLeaderSideClue");
+  if (inputLeaderSideClue) {
+    inputLeaderSideClue.addEventListener("input", (e) => {
+      handleLeaderSideClueInput(e.target.value);
+    });
+    inputLeaderSideClue.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        sounds.tap();
+        haptics.tap();
+        stepLeaderFocusEdge(1);
       }
     });
   }
@@ -1266,10 +1508,32 @@ export function setupEventListeners() {
     });
   }
 
-  // Team Guessing: Click handling on rotate buttons and empty slots
+  const openTeamInspector = (cardId) => {
+    if (!cardId) return;
+    openCardInspector({
+      cardId,
+      context: "team",
+      onRotate: rotateCard,
+      onPlaceIntoSlot: (id, slotIdx) => {
+        closeTrayDrawer();
+        placeSpecificCardIntoSlot(id, slotIdx);
+      },
+      onReturnToTray: (slotIdx) => returnSlotCardToTray(slotIdx)
+    });
+  };
+
+  // Team Guessing: Click handling on loupe buttons, rotate buttons, and empty slots
   const teamScreen = document.getElementById("screenTeamGuessing");
   if (teamScreen) {
     teamScreen.addEventListener("click", (e) => {
+      const inspectBtn = e.target.closest('[data-action="inspect-card"]');
+      if (inspectBtn) {
+        e.stopPropagation();
+        cancelPendingCardTap();
+        const cardId = inspectBtn.getAttribute("data-card-id");
+        if (cardId) openTeamInspector(cardId);
+        return;
+      }
       handleSlotOrCardTap(e.target);
     });
   }
@@ -1313,19 +1577,179 @@ export function setupEventListeners() {
       if (state.activeRound && state.activeRound.gameMode === "blitz") return;
       sounds.tap();
       haptics.tap();
+      if (state.activeRound) {
+        state.activeRound.timerExpiredModalShown = false;
+      }
       sandTimer.addSeconds(30);
       persistTimerSnapshot();
     });
   }
 
-  const btnDismissTimerBanner = document.getElementById("btnDismissTimerBanner");
-  if (btnDismissTimerBanner) {
-    btnDismissTimerBanner.addEventListener("click", () => {
+  // Sand Timer Expired Modal actions
+  const modalTimerExpired = document.getElementById("modalTimerExpired");
+  const btnTimerModalAdd30 = document.getElementById("btnTimerModalAdd30");
+  const btnTimerModalCheck = document.getElementById("btnTimerModalCheck");
+  const btnTimerModalAck = document.getElementById("btnTimerModalAck");
+
+  if (btnTimerModalAdd30) btnTimerModalAdd30.addEventListener("click", handleTimerModalAdd30);
+  if (btnTimerModalCheck) btnTimerModalCheck.addEventListener("click", handleTimerModalCheck);
+  if (btnTimerModalAck) {
+    btnTimerModalAck.addEventListener("click", () => {
+      sounds.tap();
       haptics.tap();
-      const banner = document.getElementById("timerExpiredBanner");
-      if (banner) banner.classList.remove("active");
+      closeTimerExpiredModal();
     });
   }
+  if (modalTimerExpired) {
+    modalTimerExpired.addEventListener("click", (e) => {
+      if (e.target === modalTimerExpired) {
+        sounds.tap();
+        haptics.tap();
+        closeTimerExpiredModal();
+      }
+    });
+  }
+
+  // Variant 1: Slide-Up Tray Drawer controls
+  const btnOpenTrayDrawer = document.getElementById("btnOpenTrayDrawer");
+  if (btnOpenTrayDrawer) {
+    btnOpenTrayDrawer.addEventListener("click", () => openTrayDrawer(null));
+  }
+  const btnDrawerBarReset = document.getElementById("btnDrawerBarReset");
+  if (btnDrawerBarReset) {
+    btnDrawerBarReset.addEventListener("click", resetBoardToTray);
+  }
+  const btnDrawerShuffle = document.getElementById("btnDrawerShuffle");
+  if (btnDrawerShuffle) {
+    btnDrawerShuffle.addEventListener("click", shuffleTrayCards);
+  }
+  const btnCloseTrayDrawer = document.getElementById("btnCloseTrayDrawer");
+  if (btnCloseTrayDrawer) {
+    btnCloseTrayDrawer.addEventListener("click", () => {
+      sounds.tap();
+      haptics.tap();
+      closeTrayDrawer();
+    });
+  }
+  const modalTrayDrawer = document.getElementById("modalTrayDrawer");
+  if (modalTrayDrawer) {
+    modalTrayDrawer.addEventListener("click", (e) => {
+      if (e.target === modalTrayDrawer) {
+        sounds.tap();
+        haptics.tap();
+        closeTrayDrawer();
+      }
+    });
+  }
+  const drawerCardsContainer = document.getElementById("drawerTrayCardsContainer");
+  if (drawerCardsContainer) {
+    drawerCardsContainer.addEventListener("click", (e) => {
+      const inspectBtn = e.target.closest('[data-action="inspect-card"]');
+      if (inspectBtn) {
+        e.stopPropagation();
+        const cardId = inspectBtn.getAttribute("data-card-id");
+        if (cardId) openTeamInspector(cardId);
+        return;
+      }
+      const rotBtn = e.target.closest('[data-action="rotate"]');
+      if (rotBtn) {
+        e.stopPropagation();
+        const cardId = rotBtn.getAttribute("data-card-id");
+        if (cardId) rotateCard(cardId);
+        return;
+      }
+      const cardEl = e.target.closest(".game-card[data-card-id]");
+      if (cardEl) {
+        const cardId = cardEl.getAttribute("data-card-id");
+        if (cardId) handleDrawerCardClick(cardId);
+      }
+    });
+  }
+
+  // Variant 3: Team Quadrant Side-Focus controls
+  const btnTeamSidesOverview = document.getElementById("btnTeamSidesToggleOverview");
+  if (btnTeamSidesOverview) {
+    btnTeamSidesOverview.addEventListener("click", toggleTeamSidesOverview);
+  }
+  const teamSidesMiniSlots = document.getElementById("teamSidesMiniSlots");
+  if (teamSidesMiniSlots) {
+    teamSidesMiniSlots.addEventListener("click", (e) => {
+      const pill = e.target.closest("[data-focus-slot]");
+      if (!pill) return;
+      const idx = parseInt(pill.getAttribute("data-focus-slot"), 10);
+      if (!Number.isNaN(idx)) setTeamFocusSlot(idx);
+    });
+  }
+  const btnTeamSidePrevSlot = document.getElementById("btnTeamSidePrevSlot");
+  if (btnTeamSidePrevSlot) {
+    btnTeamSidePrevSlot.addEventListener("click", () => stepTeamFocusSlot(-1));
+  }
+  const btnTeamSideNextSlot = document.getElementById("btnTeamSideNextSlot");
+  if (btnTeamSideNextSlot) {
+    btnTeamSideNextSlot.addEventListener("click", () => stepTeamFocusSlot(1));
+  }
+  const teamSidesSlotActions = document.getElementById("teamSidesSlotActions");
+  if (teamSidesSlotActions) {
+    teamSidesSlotActions.addEventListener("click", (e) => {
+      const rotBtn = e.target.closest('[data-action="sides-rotate-focused"]');
+      if (rotBtn) {
+        const cardId = rotBtn.getAttribute("data-card-id");
+        if (cardId) rotateCard(cardId);
+        return;
+      }
+      const retBtn = e.target.closest('[data-action="sides-return-focused"]');
+      if (retBtn) {
+        const slotIdx = parseInt(retBtn.getAttribute("data-slot-index"), 10);
+        if (!Number.isNaN(slotIdx)) returnSlotCardToTray(slotIdx);
+      }
+    });
+  }
+  const teamSidesFocusSlot = document.getElementById("teamSidesFocusSlot");
+  if (teamSidesFocusSlot) {
+    teamSidesFocusSlot.addEventListener("click", (e) => {
+      const inspectBtn = e.target.closest('[data-action="inspect-card"]');
+      if (inspectBtn) {
+        e.stopPropagation();
+        const cardId = inspectBtn.getAttribute("data-card-id");
+        if (cardId) openTeamInspector(cardId);
+        return;
+      }
+      const rotBtn = e.target.closest('[data-action="rotate"]');
+      if (rotBtn) {
+        e.stopPropagation();
+        const cardId = rotBtn.getAttribute("data-card-id");
+        if (cardId) rotateCard(cardId);
+      }
+    });
+  }
+  const teamSidesTrayStrip = document.getElementById("teamSidesTrayStrip");
+  if (teamSidesTrayStrip) {
+    teamSidesTrayStrip.addEventListener("click", (e) => {
+      const inspectBtn = e.target.closest('[data-action="inspect-card"]');
+      if (inspectBtn) {
+        e.stopPropagation();
+        const cardId = inspectBtn.getAttribute("data-card-id");
+        if (cardId) openTeamInspector(cardId);
+        return;
+      }
+      const rotBtn = e.target.closest('[data-action="rotate"]');
+      if (rotBtn) {
+        e.stopPropagation();
+        const cardId = rotBtn.getAttribute("data-card-id");
+        if (cardId) rotateCard(cardId);
+        return;
+      }
+      const cardEl = e.target.closest(".game-card[data-card-id]");
+      if (cardEl) {
+        const cardId = cardEl.getAttribute("data-card-id");
+        if (cardId) handleSidesTrayCardTap(cardId);
+      }
+    });
+  }
+  const btnSidesShuffleTray = document.getElementById("btnSidesShuffleTray");
+  if (btnSidesShuffleTray) btnSidesShuffleTray.addEventListener("click", shuffleTrayCards);
+  const btnSidesResetTray = document.getElementById("btnSidesResetTray");
+  if (btnSidesResetTray) btnSidesResetTray.addEventListener("click", resetBoardToTray);
 
   const btnShuffleTray = document.getElementById("btnShuffleTray");
   if (btnShuffleTray) {
@@ -1361,6 +1785,20 @@ export function setupEventListeners() {
   bindSummaryTab("btnToggleSecretView", "secret");
   bindSummaryTab("btnToggleTeamView", "team");
   bindSummaryTab("btnToggleTrapsView", "traps");
+
+  // Summary Screen: Card Loupe Inspector trigger
+  const summaryScreen = document.getElementById("screenSummary");
+  if (summaryScreen) {
+    summaryScreen.addEventListener("click", (e) => {
+      const inspectBtn = e.target.closest('[data-action="inspect-card"]');
+      if (!inspectBtn) return;
+      e.stopPropagation();
+      const cardId = inspectBtn.getAttribute("data-card-id");
+      if (cardId) {
+        openCardInspector({ cardId, context: "summary" });
+      }
+    });
+  }
 
   const btnNextRound = document.getElementById("btnNextRoundOrFinish");
   if (btnNextRound) {
@@ -1423,6 +1861,21 @@ export function setupEventListeners() {
   });
 
   window.addEventListener("popstate", () => {
+    if (isCardInspectorOpen()) {
+      closeCardInspector();
+      if (isMatchInProgress()) armMatchBackGuard();
+      return;
+    }
+    if (isTrayDrawerOpen()) {
+      closeTrayDrawer();
+      if (isMatchInProgress()) armMatchBackGuard();
+      return;
+    }
+    if (isTimerExpiredModalOpen()) {
+      closeTimerExpiredModal();
+      if (isMatchInProgress()) armMatchBackGuard();
+      return;
+    }
     if (isClueEditorOpen()) {
       closeClueEditor();
       if (isMatchInProgress()) {
@@ -1734,6 +2187,9 @@ function setupScreenWakeLock() {
 // ============================================================================
 document.addEventListener("DOMContentLoaded", () => {
   applyTheme(state.theme);
+  applyDisplaySettings(state);
+  bindCardInspectorEvents();
+  bindSmartTextResizeListener(() => state.smartTextFit !== false);
   registerScopedServiceWorker();
   setupScreenWakeLock();
   setupEventListeners();

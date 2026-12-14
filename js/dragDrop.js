@@ -59,6 +59,10 @@ export function initDragAndDrop(options = {}) {
     if (dragContext) return;
     if (e.button !== undefined && e.button !== 0) return;
 
+    // Never hijack clicks on card loupe inspector button or cards inside side-focus stage
+    if (e.target.closest('[data-action="inspect-card"]')) return;
+    if (e.target.closest("#teamSidesStage") || e.target.closest("#modalTrayDrawer")) return;
+
     const cardEl = e.target.closest(".game-card:not(.locked)");
     if (!cardEl) return;
 
@@ -69,9 +73,13 @@ export function initDragAndDrop(options = {}) {
     const slotIndex = slotIdxStr !== null ? parseInt(slotIdxStr, 10) : null;
     const isTouch = e.pointerType === "touch";
 
+    const trayRow = inTray ? cardEl.closest(".tray-cards-row") : null;
+    const inHorizontalTray = Boolean(trayRow && trayRow.scrollWidth > trayRow.clientWidth + 4);
+
     dragContext = {
       pointerId: e.pointerId,
       isTouch,
+      inHorizontalTray,
       threshold: isTouch ? DRAG_THRESHOLD_TOUCH : DRAG_THRESHOLD_MOUSE,
       offsetY: isTouch ? TOUCH_DRAG_OFFSET_Y : 0,
       startX: e.clientX,
@@ -102,6 +110,13 @@ export function initDragAndDrop(options = {}) {
     const dist = Math.hypot(dx, dy);
 
     if (!dragContext.isDragging && dist >= dragContext.threshold) {
+      // On touch devices inside a horizontal carousel tray, let horizontal swipes scroll the carousel smoothly
+      if (dragContext.isTouch && dragContext.inHorizontalTray && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        detachWindowListeners();
+        dragContext = null;
+        return;
+      }
+
       dragContext.isDragging = true;
 
       if (typeof onDragStart === "function") {

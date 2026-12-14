@@ -2,9 +2,10 @@
  * Summary and Game Over Screens Controller
  * Displays round scores, original clover vs team guess toggle, rank achievements, and match chronology.
  */
-import { state, saveState, getT } from "../state.js";
+import { state, saveState, getT, isCardLoupeActive } from "../state.js";
 import { renderCloverBoard } from "../components/boardRenderer.js";
 import { renderCardHtml, escapeHtml } from "../components/cardRenderer.js";
+import { scheduleSmartTextFit } from "../utils/textFit.js";
 import { sounds } from "../audio.js";
 import { haptics } from "../haptics.js";
 import { sandTimer } from "../timer.js";
@@ -151,6 +152,8 @@ export function renderSummaryScreen() {
     setText("txtFakeCardDesc", isMultiFake ? t.fakeCardDescMulti : t.fakeCardDesc);
 
     if (fakeEl) {
+      const cardStyle = state.cardStyle === "digital" ? "digital" : "classic";
+      const showLoupe = isCardLoupeActive(state);
       fakeEl.classList.toggle("dual-fake-cards", isMultiFake);
       fakeEl.innerHTML = fakeList
         .map((fc) =>
@@ -160,12 +163,16 @@ export function renderSummaryScreen() {
             {
               isLocked: false,
               canRotate: false,
-              isDraggable: false
+              isDraggable: false,
+              cardStyle,
+              showLoupe,
+              focusOuterOnly: false
             },
             state.lang
           )
         )
         .join("");
+      scheduleSmartTextFit(fakeEl, state.smartTextFit !== false);
     }
   } else {
     if (trapsStageEl) trapsStageEl.style.display = "none";

@@ -18,11 +18,18 @@ export function detectDefaultTheme() {
   return "dark";
 }
 
+export const VALID_TABLE_LAYOUTS = ["classic", "drawer", "sides", "loupe", "landscape"];
+export const VALID_CARD_STYLES = ["classic", "digital"];
+
 export const DEFAULT_STATE = {
   lang: "ru",
   theme: detectDefaultTheme(), // "dark" | "light"
   soundEnabled: true,
   vibrationEnabled: true,
+  tableLayout: "classic", // "classic" | "drawer" | "sides" | "loupe" | "landscape"
+  cardStyle: "classic", // "classic" | "digital"
+  smartTextFit: true, // smart auto-sizing text for card words
+  cardLoupeEnabled: false, // quick 🔍 loupe inspector button (auto-active in "loupe" layout)
   gameMode: "classic", // "classic" | "hard" | "blitz" | "marathon"
   distractorCount: 1, // 0..8 extra distractor cards (min 2 in hard mode)
   selectedDeckIds: ["original"],
@@ -50,6 +57,23 @@ export const DEFAULT_STATE = {
 };
 
 export let state = loadSavedState();
+
+export function isCardLoupeActive(s = state) {
+  return Boolean(s && (s.cardLoupeEnabled || s.tableLayout === "loupe"));
+}
+
+export function applyDisplaySettings(s = state) {
+  if (typeof document === "undefined" || !s) return;
+  const layout = VALID_TABLE_LAYOUTS.includes(s.tableLayout) ? s.tableLayout : "classic";
+  const cardStyle = VALID_CARD_STYLES.includes(s.cardStyle) ? s.cardStyle : "classic";
+  const smartFit = s.smartTextFit !== false;
+  const loupeOn = isCardLoupeActive(s);
+
+  document.documentElement.setAttribute("data-table-layout", layout);
+  document.documentElement.setAttribute("data-card-style", cardStyle);
+  document.documentElement.setAttribute("data-smart-text", smartFit ? "on" : "off");
+  document.documentElement.setAttribute("data-card-loupe", loupeOn ? "on" : "off");
+}
 
 export function applyTheme(theme = state.theme) {
   if (typeof document === "undefined") return;
@@ -99,6 +123,18 @@ export function loadSavedState() {
         }
         if (typeof loaded.vibrationEnabled !== "boolean") {
           loaded.vibrationEnabled = true;
+        }
+        if (!VALID_TABLE_LAYOUTS.includes(loaded.tableLayout)) {
+          loaded.tableLayout = "classic";
+        }
+        if (!VALID_CARD_STYLES.includes(loaded.cardStyle)) {
+          loaded.cardStyle = "classic";
+        }
+        if (typeof loaded.smartTextFit !== "boolean") {
+          loaded.smartTextFit = true;
+        }
+        if (typeof loaded.cardLoupeEnabled !== "boolean") {
+          loaded.cardLoupeEnabled = false;
         }
         if (!["classic", "hard", "blitz", "marathon"].includes(loaded.gameMode)) {
           loaded.gameMode = "classic";
