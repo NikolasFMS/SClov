@@ -1,6 +1,7 @@
 /**
  * Leader Screens Controller
- * Handles leader privacy gate and clue writing on the 4-leaf clover.
+ * Handles leader privacy gate, interactive 4-leaf clover board,
+ * quick clue progress chips, and the mobile-friendly Focus Clue Editor sheet.
  */
 import { state, saveState, getT } from "../state.js";
 import { renderCloverBoard } from "../components/boardRenderer.js";
@@ -9,12 +10,22 @@ import { sounds } from "../audio.js";
 import { haptics } from "../haptics.js";
 import { sandTimer } from "../timer.js";
 
+const EDGES = ["north", "east", "south", "west"];
+
 let lastRotatedLeaderCardId = null;
 let lastLeaderCardTap = { cardId: null, time: 0 };
+let activeClueEdge = null;
 
 function formatHearts(lives, maxLives) {
   const filled = Math.max(0, Math.min(maxLives, lives));
   return "❤️".repeat(filled) + "🖤".repeat(Math.max(0, maxLives - filled));
+}
+
+function getEdgeDirectionLabel(edge, t) {
+  if (edge === "north") return t.lblNorth;
+  if (edge === "east") return t.lblEast;
+  if (edge === "south") return t.lblSouth;
+  return t.lblWest;
 }
 
 export function renderLeaderIntroScreen() {
@@ -27,24 +38,25 @@ export function renderLeaderIntroScreen() {
     "txtLeaderRoundNumber",
     isMarathon ? t.roundMarathonNum(round.roundNum) : t.roundXofY(round.roundNum, round.totalRounds)
   );
+  setText("txtLeaderScoreMeta", t.scoreShort(state.totalScore));
   setText("txtLeaderNameIntro", round.leaderName);
 
   const modeStatusEl = document.getElementById("txtLeaderModeStatus");
   if (modeStatusEl) {
-    modeStatusEl.className = "mode-status-pill";
+    modeStatusEl.className = "mode-status-line";
     if (round.gameMode === "marathon") {
       modeStatusEl.textContent = `${t.marathonLivesLabel}: ${formatHearts(state.marathonLives, state.marathonMaxLives)}`;
-      modeStatusEl.classList.add("mode-status-pill--marathon");
+      modeStatusEl.classList.add("mode-status-line--marathon");
       modeStatusEl.style.display = "inline-flex";
     } else if (round.gameMode === "blitz") {
       const rem = typeof state.blitzRemainingSeconds === "number" ? state.blitzRemainingSeconds : state.blitzDuration;
       modeStatusEl.textContent = `⚡ ${t.blitzBankLabel}: ${sandTimer.formatTime(rem)}`;
-      modeStatusEl.classList.add("mode-status-pill--blitz");
+      modeStatusEl.classList.add("mode-status-line--blitz");
       modeStatusEl.style.display = "inline-flex";
     } else if (round.gameMode === "hard") {
       const traps = typeof round.distractorCount === "number" ? round.distractorCount : getEffectiveDistractorCount(state, "hard");
       modeStatusEl.textContent = `🔥 ${t.gameModeHardTitle} · +${traps}`;
-      modeStatusEl.classList.add("mode-status-pill--hard");
+      modeStatusEl.classList.add("mode-status-line--hard");
       modeStatusEl.style.display = "inline-flex";
     } else {
       modeStatusEl.style.display = "none";
@@ -58,8 +70,9 @@ export function renderLeaderWritingScreen() {
   if (!round) return;
 
   setText("txtLeaderNameBadge", round.leaderName);
+  setText("txtLeaderHudScore", t.scoreShort(state.totalScore));
 
-  // Render clover board for leader with word previews and rotation
+  // Render interactive clover board for leader (tappable leaves + rotatable cards)
   const boardEl = document.getElementById("boardContainerLeader");
   const rotatedId = lastRotatedLeaderCardId;
   lastRotatedLeaderCardId = null;
@@ -77,43 +90,40 @@ export function renderLeaderWritingScreen() {
     state
   );
 
-  // Edge previews in clue input cards
-  const pairs = getBoardEdgePairs(round.secretBoard, state.lang);
-  setText("previewWordsNorth", `${pairs.north[0]} + ${pairs.north[1]}`);
-  setText("previewWordsEast", `${pairs.east[0]} + ${pairs.east[1]}`);
-  setText("previewWordsSouth", `${pairs.south[0]} + ${pairs.south[1]}`);
-  setText("previewWordsWest", `${pairs.west[0]} + ${pairs.west[1]}`);
+  // Sync 4 Quick-Tap Clue Progress Chips
+  const chipConfigs = [
+    { edge: "north", chipId: "chipClueNorth", valId: "chipValNorth", dirId: "chipDirNorth", shortLabel: t.dirShortNorth },
+    { edge: "east", chipId: "chipClueEast", valId: "chipValEast", dirId: "chipDirEast", shortLabel: t.dirShortEast },
+    { edge: "south", chipId: "chipClueSouth", valId: "chipValSouth", dirId: "chipDirSouth", shortLabel: t.dirShortSouth },
+    { edge: "west", chipId: "chipClueWest", valId: "chipValWest", dirId: "chipDirWest", shortLabel: t.dirShortWest }
+  ];
 
-  // Populate inputs with current clues
-  const inN = document.getElementById("inputClueNorth");
-  const inE = document.getElementById("inputClueEast");
-  const inS = document.getElementById("inputClueSouth");
-  const inW = document.getElementById("inputClueWest");
+  chipConfigs.forEach(({ edge, chipId, valId, dirId, shortLabel }) => {
+    const val = (round.clues[edge] || "").trim();
+    const chipEl = document.getElementById(chipId);
+    if (chipEl) {
+      chipEl.classList.toggle("filled", Boolean(val));
+      chipEl.classList.toggle("active", activeClueEdge === edge);
+    }
+    setText(dirId, shortLabel);
+    setText(valId, val || "—");
+  });
 
-  if (inN) inN.value = round.clues.north || "";
-  if (inE) inE.value = round.clues.east || "";
-  if (inS) inS.value = round.clues.south || "";
-  if (inW) inW.value = round.clues.west || "";
+  // If the Focus Clue Editor sheet is currently open (e.g. after lang switch or card rotate), refresh it too
+  if (isClueEditorOpen() && activeClueEdge) {
+    renderClueEditorContent(false);
+  }
 
-  validateLeaderInputs();
+  validateLeaderInputs(false);
 }
 
-export function validateLeaderInputs() {
+export function validateLeaderInputs(shouldSave = true) {
   const t = getT();
   const round = state.activeRound;
   if (!round) return;
 
-  const inN = document.getElementById("inputClueNorth")?.value.trim() || "";
-  const inE = document.getElementById("inputClueEast")?.value.trim() || "";
-  const inS = document.getElementById("inputClueSouth")?.value.trim() || "";
-  const inW = document.getElementById("inputClueWest")?.value.trim() || "";
-
-  round.clues.north = inN;
-  round.clues.east = inE;
-  round.clues.south = inS;
-  round.clues.west = inW;
-
-  const filledCount = [inN, inE, inS, inW].filter(Boolean).length;
+  const clues = round.clues || { north: "", east: "", south: "", west: "" };
+  const filledCount = EDGES.filter((edge) => Boolean((clues[edge] || "").trim())).length;
   setText("txtCluesCountBadge", `${filledCount} / 4`);
 
   const btnFinish = document.getElementById("btnFinishLeaderTurn");
@@ -127,7 +137,151 @@ export function validateLeaderInputs() {
     if (txtReady) txtReady.textContent = t.btnFillAllClues;
   }
 
+  if (shouldSave) {
+    saveState();
+  }
+}
+
+// ============================================================================
+// FOCUS CLUE EDITOR SHEET (Zero-Scroll Mobile Keyboard Input)
+// ============================================================================
+export function isClueEditorOpen() {
+  const modal = document.getElementById("modalClueEditor");
+  return Boolean(modal && modal.classList.contains("active"));
+}
+
+function renderClueEditorContent(focusInput = true) {
+  const t = getT();
+  const round = state.activeRound;
+  if (!round || !activeClueEdge) return;
+
+  const pairs = getBoardEdgePairs(round.secretBoard, state.lang);
+  const currentPair = pairs[activeClueEdge] || ["", ""];
+  const currentVal = round.clues[activeClueEdge] || "";
+
+  setText("txtClueSheetDirection", getEdgeDirectionLabel(activeClueEdge, t));
+  setText("txtClueSheetWord1", currentPair[0]);
+  setText("txtClueSheetWord2", currentPair[1]);
+
+  // Update 4 edge tabs inside the sheet
+  const tabMap = {
+    north: { id: "tabSheetNorth", label: t.dirShortNorth },
+    east: { id: "tabSheetEast", label: t.dirShortEast },
+    south: { id: "tabSheetSouth", label: t.dirShortSouth },
+    west: { id: "tabSheetWest", label: t.dirShortWest }
+  };
+
+  EDGES.forEach((edge) => {
+    const info = tabMap[edge];
+    const tabEl = document.getElementById(info.id);
+    if (tabEl) {
+      tabEl.textContent = info.label;
+      tabEl.classList.toggle("active", edge === activeClueEdge);
+      tabEl.classList.toggle("filled", Boolean((round.clues[edge] || "").trim()));
+    }
+  });
+
+  const inputEl = document.getElementById("inputClueSheet");
+  if (inputEl) {
+    inputEl.placeholder = t.clueInputPlaceholder;
+    if (inputEl.value !== currentVal) {
+      inputEl.value = currentVal;
+    }
+    const allOthersFilled = EDGES.filter((e) => e !== activeClueEdge).every((e) => Boolean((round.clues[e] || "").trim()));
+    const isLastEdge = activeClueEdge === "west";
+    const finishAction = allOthersFilled || isLastEdge;
+    inputEl.setAttribute("enterkeyhint", finishAction ? "done" : "next");
+    setText("txtClueNextBtn", finishAction ? t.btnClueSaveDone : t.btnClueNext);
+
+    if (focusInput) {
+      // Focus cleanly after sheet paint so mobile keyboard opens smoothly
+      requestAnimationFrame(() => {
+        inputEl.focus({ preventScroll: true });
+        try {
+          const len = inputEl.value.length;
+          inputEl.setSelectionRange(len, len);
+        } catch (_) {}
+      });
+    }
+  }
+}
+
+export function openClueEditor(edge = "north") {
+  const round = state.activeRound;
+  if (!round) return;
+
+  const safeEdge = EDGES.includes(edge) ? edge : "north";
+  activeClueEdge = safeEdge;
+
+  sounds.tap();
+  haptics.tap();
+
+  const modal = document.getElementById("modalClueEditor");
+  if (modal) {
+    modal.classList.add("active");
+  }
+
+  renderClueEditorContent(true);
+}
+
+export function closeClueEditor() {
+  const modal = document.getElementById("modalClueEditor");
+  const inputEl = document.getElementById("inputClueSheet");
+  if (inputEl) {
+    inputEl.blur();
+  }
+  if (modal) {
+    modal.classList.remove("active");
+  }
+  activeClueEdge = null;
+  renderLeaderWritingScreen();
+}
+
+export function handleClueSheetInput(rawValue) {
+  const round = state.activeRound;
+  if (!round || !activeClueEdge) return;
+
+  const cleaned = String(rawValue || "").trim();
+  round.clues[activeClueEdge] = cleaned;
   saveState();
+
+  // Live-update chips, sheet tabs, and board leaf without stealing focus
+  renderLeaderWritingScreen();
+}
+
+export function stepClueEditor(delta = 1) {
+  const round = state.activeRound;
+  if (!round || !activeClueEdge) return;
+
+  sounds.tap();
+  haptics.tap();
+
+  const currentIdx = EDGES.indexOf(activeClueEdge);
+  if (delta > 0) {
+    // Check if all 4 clues are filled -> close sheet immediately when pressing Done/Next
+    const allFilled = EDGES.every((e) => Boolean((round.clues[e] || "").trim()));
+    if (allFilled) {
+      closeClueEditor();
+      return;
+    }
+
+    // Otherwise jump to next empty edge clockwise (wrapping around)
+    for (let step = 1; step <= 4; step++) {
+      const candidate = EDGES[(currentIdx + step) % 4];
+      if (!(round.clues[candidate] || "").trim()) {
+        activeClueEdge = candidate;
+        renderClueEditorContent(true);
+        return;
+      }
+    }
+
+    // Fallback: move sequentially
+    activeClueEdge = EDGES[(currentIdx + 1) % 4];
+    renderClueEditorContent(true);
+  } else {
+    activeClueEdge = EDGES[(currentIdx + 3) % 4];
+    renderClueEditorContent(true);
+  }
 }
 
 export function rerollLeaderCards() {
@@ -136,6 +290,11 @@ export function rerollLeaderCards() {
 
   sounds.tap();
   haptics.tap();
+
+  if (isClueEditorOpen()) {
+    closeClueEditor();
+  }
+
   const distractorCount =
     typeof round.distractorCount === "number"
       ? round.distractorCount
@@ -188,10 +347,14 @@ export function finishLeaderWriting(onComplete) {
   const round = state.activeRound;
   if (!round) return;
 
+  if (isClueEditorOpen()) {
+    closeClueEditor();
+  }
+
   sounds.tap();
   haptics.tap();
 
-  // Prepare tray: 4 secret cards (random rotation) + 1 or 2 fake distractor cards
+  // Prepare tray: 4 secret cards (random rotation) + 0..8 fake distractor cards
   const fakeList =
     Array.isArray(round.fakeCards) && round.fakeCards.length > 0
       ? round.fakeCards

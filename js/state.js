@@ -57,7 +57,7 @@ export function applyTheme(theme = state.theme) {
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute("content", normalized === "light" ? "#f3f7f4" : "#15803d");
+    metaTheme.setAttribute("content", normalized === "light" ? "#f2f7f4" : "#071510");
   }
 }
 

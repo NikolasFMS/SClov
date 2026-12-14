@@ -13,6 +13,7 @@ import { sandTimer } from "../timer.js";
 
 let timerUnsubscribe = null;
 let lastRotatedTeamCardId = null;
+let lastPlacedTeamCardId = null;
 let justShuffledTray = false;
 let registeredCallbacks = {};
 
@@ -22,6 +23,10 @@ const DOUBLE_TAP_WINDOW_MS = 220;
 
 export function setTeamScreenCallbacks(callbacks = {}) {
   registeredCallbacks = { ...registeredCallbacks, ...callbacks };
+}
+
+export function markCardJustPlaced(cardId) {
+  lastPlacedTeamCardId = cardId || null;
 }
 
 function formatHearts(lives, maxLives) {
@@ -200,23 +205,24 @@ export function renderTeamGuessingScreen() {
         : 1;
 
   setText("txtGuessingLeaderName", round.leaderName);
+  setText("txtGuessingScore", t.scoreShort(state.totalScore));
   setText("badgeAttemptNum", round.attempt === 1 ? t.attempt1of2 : t.attempt2of2);
   setText("txtTrayTitle", t.trayTitleDynamic(4 + trapsCount, trapsCount));
 
   const hudEl = document.getElementById("badgeModeHud");
   if (hudEl) {
-    hudEl.className = "mode-hud-badge";
+    hudEl.className = "mode-hud-text";
     if (round.gameMode === "marathon") {
       hudEl.textContent = formatHearts(state.marathonLives, state.marathonMaxLives);
-      hudEl.classList.add("mode-hud-badge--marathon");
+      hudEl.classList.add("mode-hud-text--marathon");
       hudEl.style.display = "inline-flex";
     } else if (round.gameMode === "hard") {
       hudEl.textContent = t.hardHudBadge(trapsCount);
-      hudEl.classList.add("mode-hud-badge--hard");
+      hudEl.classList.add("mode-hud-text--hard");
       hudEl.style.display = "inline-flex";
     } else if (round.gameMode === "blitz") {
       hudEl.textContent = `⚡ ${t.gameModeBlitzTitle}`;
-      hudEl.classList.add("mode-hud-badge--blitz");
+      hudEl.classList.add("mode-hud-text--blitz");
       hudEl.style.display = "inline-flex";
     } else {
       hudEl.style.display = "none";
@@ -228,6 +234,8 @@ export function renderTeamGuessingScreen() {
 
   const rotatedId = lastRotatedTeamCardId;
   lastRotatedTeamCardId = null;
+  const placedId = lastPlacedTeamCardId;
+  lastPlacedTeamCardId = null;
 
   // Render clover board for team
   const boardEl = document.getElementById("boardContainerTeam");
@@ -239,7 +247,8 @@ export function renderTeamGuessingScreen() {
       showWordPreviews: false,
       canInteract: true,
       isLeaderMode: false,
-      justRotatedCardId: rotatedId
+      justRotatedCardId: rotatedId,
+      justPlacedCardId: placedId
     },
     state
   );
@@ -392,7 +401,7 @@ function updateTimerDisplay(data) {
   }
 
   if (btnToggle) {
-    btnToggle.textContent = data.isRunning ? "⏸️" : "▶️";
+    btnToggle.textContent = data.isRunning ? "⏸" : "▶";
     btnToggle.title = data.isRunning ? t.timerPaused : t.timerRunning;
   }
 
@@ -443,6 +452,7 @@ function executeSingleCardTap({ cardId, inTray, slotIndex }) {
             rotation: selectedTrayCard.rotation,
             isLocked: false
           };
+          lastPlacedTeamCardId = selectedTrayCard.card.id;
           round.selectedTrayCardId = null;
           saveState();
           renderTeamGuessingScreen();
@@ -605,6 +615,7 @@ export function placeCardIntoSlot(slotIndex) {
     rotation: removed.rotation,
     isLocked: false
   };
+  lastPlacedTeamCardId = removed.card.id;
   round.selectedTrayCardId = null;
 
   saveState();
@@ -824,6 +835,10 @@ export function checkTeamSolution(callbacks = {}) {
       }
 
       saveState();
+      const mergedCelebrate = { ...registeredCallbacks, ...callbacks };
+      if (typeof mergedCelebrate.onCelebrate === "function") {
+        mergedCelebrate.onCelebrate();
+      }
       openPersistedAttemptModal(round.pendingModal, callbacks);
     } else {
       // Partial on attempt 1: lock correct, return incorrect to tray

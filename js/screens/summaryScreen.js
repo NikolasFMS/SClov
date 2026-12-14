@@ -57,17 +57,17 @@ export function renderSummaryScreen() {
   setText("txtSumRoundPts", `+${round.lastRoundPoints}`);
   setText("txtSumTotalScore", state.totalScore);
 
-  // Marathon lives pill on summary
+  // Marathon / Blitz status line on summary
   const livesBadge = document.getElementById("txtSummaryLivesBadge");
   if (livesBadge) {
     if (isMarathon) {
       livesBadge.textContent = `${t.marathonLivesLabel}: ${formatHearts(state.marathonLives, state.marathonMaxLives)}`;
-      livesBadge.className = "mode-status-pill mode-status-pill--marathon";
+      livesBadge.className = "mode-status-line mode-status-line--compact mode-status-line--marathon";
       livesBadge.style.display = "inline-flex";
     } else if (round.gameMode === "blitz") {
       const rem = typeof state.blitzRemainingSeconds === "number" ? state.blitzRemainingSeconds : 0;
       livesBadge.textContent = `⚡ ${t.blitzBankLabel}: ${sandTimer.formatTime(rem)}`;
-      livesBadge.className = "mode-status-pill mode-status-pill--blitz";
+      livesBadge.className = "mode-status-line mode-status-line--compact mode-status-line--blitz";
       livesBadge.style.display = "inline-flex";
     } else {
       livesBadge.style.display = "none";
@@ -101,50 +101,54 @@ export function renderSummaryScreen() {
     bannerEl.classList.toggle("summary-banner--danger", Boolean(round.lostLife));
   }
 
-  // Toggle buttons
-  const btnSecret = document.getElementById("btnToggleSecretView");
-  const btnTeam = document.getElementById("btnToggleTeamView");
-  if (btnSecret && btnTeam) {
-    btnSecret.classList.toggle("active", round.summaryViewMode === "secret");
-    btnTeam.classList.toggle("active", round.summaryViewMode === "team");
-  }
-
-  // Board display
-  const boardEl = document.getElementById("boardContainerSummary");
-  const slotsToDisplay = round.summaryViewMode === "secret" ? round.secretBoard : round.teamBoard;
-
-  renderCloverBoard(
-    boardEl,
-    {
-      slots: slotsToDisplay,
-      clues: round.clues,
-      showWordPreviews: true,
-      canInteract: false,
-      isLeaderMode: true
-    },
-    state
-  );
-
-  // Distractor fake card(s) display (hidden cleanly if 0 extra cards were selected)
+  // Distractor fake card(s) list
   const fakeList = Array.isArray(round.fakeCards)
     ? round.fakeCards
     : round.fakeCard
       ? [round.fakeCard]
       : [];
-  const fakeBoxEl = document.getElementById("fakeCardBox");
+  const hasTraps = fakeList.length > 0;
+  const isMultiFake = fakeList.length > 1;
+
+  if (!hasTraps && round.summaryViewMode === "traps") {
+    round.summaryViewMode = "secret";
+  }
+
+  // 3-Way Tabbed Toggle (Original / Team Guess / Traps)
+  const btnSecret = document.getElementById("btnToggleSecretView");
+  const btnTeam = document.getElementById("btnToggleTeamView");
+  const btnTraps = document.getElementById("btnToggleTrapsView");
+
+  if (btnTraps) {
+    btnTraps.style.display = hasTraps ? "inline-flex" : "none";
+    setText("txtFakeCardLabel", isMultiFake ? t.fakeCardLabelMulti(fakeList.length) : t.fakeCardLabel);
+  }
+
+  if (btnSecret) {
+    const active = round.summaryViewMode === "secret";
+    btnSecret.classList.toggle("active", active);
+    btnSecret.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  if (btnTeam) {
+    const active = round.summaryViewMode === "team";
+    btnTeam.classList.toggle("active", active);
+    btnTeam.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  if (btnTraps) {
+    const active = round.summaryViewMode === "traps";
+    btnTraps.classList.toggle("active", active);
+    btnTraps.setAttribute("aria-selected", active ? "true" : "false");
+  }
+
+  // Toggle between Clover Board and Distractor Traps Stage (Zero-Scroll fit)
+  const boardEl = document.getElementById("boardContainerSummary");
+  const trapsStageEl = document.getElementById("summaryTrapsStage");
   const fakeEl = document.getElementById("fakeCardContainer");
 
-  if (fakeList.length === 0) {
-    if (fakeBoxEl) fakeBoxEl.style.display = "none";
-    if (fakeEl) fakeEl.innerHTML = "";
-  } else {
-    const isMultiFake = fakeList.length > 1;
-    setText("txtFakeCardLabel", isMultiFake ? t.fakeCardLabelMulti(fakeList.length) : t.fakeCardLabel);
-
-    if (fakeBoxEl) {
-      fakeBoxEl.style.display = "flex";
-      fakeBoxEl.classList.toggle("fake-card-box--dual", isMultiFake);
-    }
+  if (round.summaryViewMode === "traps" && hasTraps) {
+    if (boardEl) boardEl.style.display = "none";
+    if (trapsStageEl) trapsStageEl.style.display = "flex";
+    setText("txtFakeCardDesc", isMultiFake ? t.fakeCardDescMulti : t.fakeCardDesc);
 
     if (fakeEl) {
       fakeEl.classList.toggle("dual-fake-cards", isMultiFake);
@@ -162,6 +166,23 @@ export function renderSummaryScreen() {
           )
         )
         .join("");
+    }
+  } else {
+    if (trapsStageEl) trapsStageEl.style.display = "none";
+    if (boardEl) {
+      boardEl.style.display = "flex";
+      const slotsToDisplay = round.summaryViewMode === "team" ? round.teamBoard : round.secretBoard;
+      renderCloverBoard(
+        boardEl,
+        {
+          slots: slotsToDisplay,
+          clues: round.clues,
+          showWordPreviews: true,
+          canInteract: false,
+          isLeaderMode: true
+        },
+        state
+      );
     }
   }
 

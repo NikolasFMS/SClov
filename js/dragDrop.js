@@ -307,7 +307,7 @@ export function initDragAndDrop(options = {}) {
           round.selectedTrayCardId = null;
           sounds.place();
           haptics.place();
-          onStateChange();
+          onStateChange(removed.card.id);
         }
       } else if (ctx.slotIndex !== null) {
         // Dragged from one board slot into another empty board slot
@@ -317,7 +317,7 @@ export function initDragAndDrop(options = {}) {
           round.teamBoard[ctx.slotIndex] = null;
           sounds.place();
           haptics.place();
-          onStateChange();
+          onStateChange(sourceItem.card.id);
         }
       }
       return;
@@ -350,7 +350,7 @@ export function initDragAndDrop(options = {}) {
           round.selectedTrayCardId = null;
           sounds.place();
           haptics.place();
-          onStateChange();
+          onStateChange(draggedTrayCard.card.id);
         }
       } else if (ctx.slotIndex !== null) {
         // Dragged from board slot onto another board slot: swap the two slots!
@@ -360,7 +360,7 @@ export function initDragAndDrop(options = {}) {
           round.teamBoard[ctx.slotIndex] = targetItem;
           sounds.place();
           haptics.place();
-          onStateChange();
+          onStateChange(sourceItem.card.id);
         }
       }
       return;
@@ -375,7 +375,7 @@ export function initDragAndDrop(options = {}) {
         round.selectedTrayCardId = null;
         sounds.place();
         haptics.place();
-        onStateChange();
+        onStateChange(null);
       }
     }
   }

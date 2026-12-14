@@ -1,6 +1,6 @@
 /**
  * Clover Board Component Renderer
- * Generates the 4-leaf outer leaves and the 2x2 grid of cards.
+ * Generates the 4-leaf outer leaves (tappable in Leader writing mode) and the 2x2 card grid.
  */
 import { getBoardEdgePairs } from "../gameLogic.js";
 import { renderCardHtml, escapeHtml } from "./cardRenderer.js";
@@ -14,17 +14,38 @@ export function renderCloverBoard(container, options = {}, state = {}) {
     showWordPreviews = false,
     canInteract = false,
     isLeaderMode = false,
-    justRotatedCardId = null
+    justRotatedCardId = null,
+    justPlacedCardId = null
   } = options;
 
   const lang = state.lang || "ru";
   const t = I18N[lang] || I18N.ru;
   const pairs = showWordPreviews ? getBoardEdgePairs(slots, lang) : null;
+  const editableLeaves = isLeaderMode && canInteract;
 
   const previewN = pairs ? `${pairs.north[0]} + ${pairs.north[1]}` : "";
-  const previewE = pairs ? `${pairs.east[0]} + ${pairs.east[1]}` : "";
   const previewS = pairs ? `${pairs.south[0]} + ${pairs.south[1]}` : "";
-  const previewW = pairs ? `${pairs.west[0]} + ${pairs.west[1]}` : "";
+
+  const leafClass = (clueVal) => {
+    if (!editableLeaves) return "";
+    return clueVal && clueVal.trim() ? "leaf-is-filled" : "leaf-is-empty";
+  };
+
+  const leafAction = (edge) => (editableLeaves ? `data-action="edit-clue" data-edge="${edge}" role="button" tabindex="0"` : `data-edge="${edge}"`);
+
+  const renderClueText = (val) => {
+    const clean = (val || "").trim();
+    if (clean) return `<div class="leaf-clue-text">${escapeHtml(clean)}</div>`;
+    if (editableLeaves) return `<div class="leaf-clue-placeholder">${escapeHtml(t.leafTapPlaceholder)}</div>`;
+    return `<div class="leaf-clue-text">—</div>`;
+  };
+
+  const renderSideClueText = (val) => {
+    const clean = (val || "").trim();
+    if (clean) return `<span class="leaf-clue-text">${escapeHtml(clean)}</span>`;
+    if (editableLeaves) return `<span class="leaf-clue-placeholder">${escapeHtml(t.leafTapPlaceholder)}</span>`;
+    return `<span class="leaf-clue-text">—</span>`;
+  };
 
   let gridCardsHtml = "";
   for (let i = 0; i < 4; i++) {
@@ -39,58 +60,52 @@ export function renderCloverBoard(container, options = {}, state = {}) {
           canRotate: canInteract && !locked,
           slotIndex: i,
           isDraggable: canInteract && !locked && !isLeaderMode,
-          justRotated: justRotatedCardId === item.card.id
+          justRotated: justRotatedCardId === item.card.id,
+          justPlaced: justPlacedCardId === item.card.id
         },
         lang
       );
     } else {
-      // Empty slot (serves as drop target and click target)
       gridCardsHtml += `
         <div class="card-slot-empty" data-action="empty-slot" data-slot-index="${i}">
           <div class="slot-idx-circle">${i + 1}</div>
-          <div class="slot-empty-label">${t.tapToPlace}</div>
+          <div class="slot-empty-label">${escapeHtml(t.tapToPlace)}</div>
         </div>
       `;
     }
   }
 
   container.innerHTML = `
-    <!-- Top Leaf: North Clue -->
-    <div class="leaf-top" data-edge="north">
-      <span class="leaf-tag">⬆️ ${t.leafNorthTag}</span>
-      <div class="leaf-clue-text">${escapeHtml(clues.north) || "— — —"}</div>
-      ${showWordPreviews ? `<div class="leaf-pair-preview">${escapeHtml(previewN)}</div>` : ""}
+    <div class="leaf-top ${leafClass(clues.north)}" ${leafAction("north")}>
+      <span class="leaf-tag">${escapeHtml(t.leafNorthTag)}</span>
+      ${renderClueText(clues.north)}
+      ${showWordPreviews && !editableLeaves ? `<div class="leaf-pair-preview">${escapeHtml(previewN)}</div>` : ""}
     </div>
 
-    <!-- Middle Row: West Leaf, 2x2 Grid, East Leaf -->
     <div class="leaf-middle-row">
-      <!-- West Leaf -->
-      <div class="leaf-side" data-edge="west">
+      <div class="leaf-side ${leafClass(clues.west)}" ${leafAction("west")}>
         <div class="leaf-side-inner-left">
-          <span class="leaf-tag">⬅️ ${t.leafWestTag}</span>
-          <span class="leaf-clue-text">${escapeHtml(clues.west) || "— — —"}</span>
+          <span class="leaf-tag">${escapeHtml(t.leafWestTag)}</span>
+          ${renderSideClueText(clues.west)}
         </div>
       </div>
 
-      <!-- 2x2 Cards Grid -->
       <div class="clover-grid-2x2">
         ${gridCardsHtml}
       </div>
 
-      <!-- East Leaf -->
-      <div class="leaf-side" data-edge="east">
+      <div class="leaf-side ${leafClass(clues.east)}" ${leafAction("east")}>
         <div class="leaf-side-inner-right">
-          <span class="leaf-tag">➡️ ${t.leafEastTag}</span>
-          <span class="leaf-clue-text">${escapeHtml(clues.east) || "— — —"}</span>
+          <span class="leaf-tag">${escapeHtml(t.leafEastTag)}</span>
+          ${renderSideClueText(clues.east)}
         </div>
       </div>
     </div>
 
-    <!-- Bottom Leaf: South Clue -->
-    <div class="leaf-bottom" data-edge="south">
-      <span class="leaf-tag">⬇️ ${t.leafSouthTag}</span>
-      <div class="leaf-clue-text">${escapeHtml(clues.south) || "— — —"}</div>
-      ${showWordPreviews ? `<div class="leaf-pair-preview">${escapeHtml(previewS)}</div>` : ""}
+    <div class="leaf-bottom ${leafClass(clues.south)}" ${leafAction("south")}>
+      <span class="leaf-tag">${escapeHtml(t.leafSouthTag)}</span>
+      ${renderClueText(clues.south)}
+      ${showWordPreviews && !editableLeaves ? `<div class="leaf-pair-preview">${escapeHtml(previewS)}</div>` : ""}
     </div>
   `;
 }

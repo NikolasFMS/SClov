@@ -1,7 +1,6 @@
 /**
- * Setup Screen Controller
- * Multi-deck selection, deck exhaustion stats/reset, usage modes, sand timer options,
- * player roster, and game start.
+ * Setup Screens Controller (Home Hub + 3 Sequential Wizard Steps)
+ * Keeps every setup step cleanly fitted on a single mobile viewport.
  */
 import { AVAILABLE_DECKS, getSelectedDecks } from "../decks.js";
 import {
@@ -13,12 +12,81 @@ import {
 import { state, saveState, getT } from "../state.js";
 import { escapeHtml } from "../components/cardRenderer.js";
 
+let deckSearchQuery = "";
+
+export function setDeckSearchQuery(query) {
+  deckSearchQuery = String(query || "").trim().toLowerCase();
+}
+
+function getModeTitle(mode, t) {
+  if (mode === "hard") return t.gameModeHardTitle;
+  if (mode === "blitz") return t.gameModeBlitzTitle;
+  if (mode === "marathon") return t.gameModeMarathonTitle;
+  return t.gameModeClassicTitle;
+}
+
+export function renderHomeHub() {
+  const t = getT();
+  const selectedDecks = getSelectedDecks(state);
+  const trapsCount = getEffectiveDistractorCount(state);
+  const modeTitle = getModeTitle(state.gameMode, t);
+  const firstLeaderIdx =
+    typeof state.firstLeaderIndex === "number" &&
+    state.firstLeaderIndex >= 0 &&
+    state.firstLeaderIndex < state.players.length
+      ? state.firstLeaderIndex
+      : 0;
+  const firstLeaderName = state.players[firstLeaderIdx] || state.players[0] || "";
+
+  // Hero summary line
+  setText(
+    "txtHomeSummaryLine",
+    `${modeTitle} · ${t.playersCountWord(state.players.length)} · ${t.decksCountShort(selectedDecks.length)}`
+  );
+
+  // Tile 1: Players
+  setText("txtHomePlayersValue", t.playersCountWord(state.players.length));
+  const roundsPart = state.gameMode === "marathon" ? t.gameModeMarathonTitle : t.cloversCountShort(state.roundsPerPlayer);
+  setText("txtHomePlayersSub", `${roundsPart} · ${firstLeaderName}`);
+
+  // Tile 2: Mode & Timer
+  setText("txtHomeModeValue", modeTitle);
+  let timerPart;
+  if (state.gameMode === "blitz") {
+    timerPart = t.timerMinShort(Math.round((state.blitzDuration || 480) / 60));
+  } else if (!state.timerSetting || state.timerSetting <= 0) {
+    timerPart = t.timerOffShort;
+  } else {
+    timerPart = t.timerMinShort(Math.round(state.timerSetting / 60));
+  }
+  setText("txtHomeModeSub", `${t.trapsShort(trapsCount)} · ${timerPart}`);
+
+  // Tile 3: Decks
+  const firstDeck = selectedDecks[0];
+  const firstDeckName = firstDeck
+    ? typeof firstDeck.name === "object"
+      ? firstDeck.name[state.lang] || firstDeck.name.ru || firstDeck.id
+      : firstDeck.name
+    : "";
+  const decksTitle =
+    selectedDecks.length > 1
+      ? `${firstDeckName} +${selectedDecks.length - 1}`
+      : firstDeckName;
+  setText("txtHomeDecksValue", decksTitle);
+
+  const usageSummary = getSelectedDecksUsageSummary(state);
+  const remText =
+    usageSummary.unit === "cards"
+      ? t.badgeCardsProgress(usageSummary.remaining, usageSummary.total)
+      : t.badgeWordsProgress(usageSummary.remaining, usageSummary.total);
+  setText("txtHomeDecksSub", remText);
+}
+
 export function renderSetupScreen() {
   const t = getT();
   const selectedDecks = getSelectedDecks(state);
   const hasAnyPredefined = selectedDecks.some((d) => d.hasPredefinedCards);
 
-  // If no selected deck has predefined cards, force random mode
   if (!hasAnyPredefined && state.deckMode !== "random") {
     state.deckMode = "random";
     saveState();
@@ -26,50 +94,66 @@ export function renderSetupScreen() {
 
   const effectiveMode = !hasAnyPredefined ? "random" : state.deckMode;
 
-  // 1. Render Decks List with multi-select checkboxes & remaining progress
+  // Always keep Home Hub summary tiles synchronized
+  renderHomeHub();
+
+  // 1. Render Decks List (Step 3) with optional search filter
   const decksContainer = document.getElementById("decksListContainer");
   if (decksContainer) {
-    decksContainer.innerHTML = AVAILABLE_DECKS.map((deck) => {
-      const isSelected = state.selectedDeckIds.includes(deck.id);
-      const deckName = typeof deck.name === "object" ? (deck.name[state.lang] || deck.name.ru || deck.id) : deck.name;
-      const stats = getDeckUsageStats(deck, state, effectiveMode);
+    const filteredDecks = deckSearchQuery
+      ? AVAILABLE_DECKS.filter((deck) => {
+          const nameRu = typeof deck.name === "object" ? deck.name.ru || "" : String(deck.name || "");
+          const nameEn = typeof deck.name === "object" ? deck.name.en || "" : String(deck.name || "");
+          return (
+            nameRu.toLowerCase().includes(deckSearchQuery) ||
+            nameEn.toLowerCase().includes(deckSearchQuery) ||
+            String(deck.id).toLowerCase().includes(deckSearchQuery)
+          );
+        })
+      : AVAILABLE_DECKS;
 
-      let badgeHtml;
-      if (deck.hasPredefinedCards) {
-        const label =
-          stats.unit === "cards"
-            ? stats.used > 0
-              ? t.badgeCardsProgress(stats.remaining, stats.total)
-              : t.badgeCardsWord(deck.cardsCount)
+    if (filteredDecks.length === 0) {
+      decksContainer.innerHTML = `<div class="tray-empty-msg">${escapeHtml(t.deckSearchEmpty)}</div>`;
+    } else {
+      decksContainer.innerHTML = filteredDecks
+        .map((deck) => {
+          const isSelected = state.selectedDeckIds.includes(deck.id);
+          const deckName =
+            typeof deck.name === "object"
+              ? deck.name[state.lang] || deck.name.ru || deck.id
+              : deck.name;
+          const stats = getDeckUsageStats(deck, state, effectiveMode);
+
+          const label = deck.hasPredefinedCards
+            ? stats.unit === "cards"
+              ? stats.used > 0
+                ? t.badgeCardsProgress(stats.remaining, stats.total)
+                : t.badgeCardsWord(deck.cardsCount)
+              : stats.used > 0
+                ? t.badgeWordsProgress(stats.remaining, stats.total)
+                : t.badgeWordsWord(deck.wordsCount)
             : stats.used > 0
               ? t.badgeWordsProgress(stats.remaining, stats.total)
               : t.badgeWordsWord(deck.wordsCount);
-        badgeHtml = `<span class="deck-badge-cards">${label}</span>`;
-      } else {
-        const label =
-          stats.used > 0
-            ? t.badgeWordsProgress(stats.remaining, stats.total)
-            : t.badgeWordsWord(deck.wordsCount);
-        badgeHtml = `<span class="deck-badge-wordonly">${label}</span>`;
-      }
 
-      return `
-        <button type="button" class="deck-choice-card ${isSelected ? "active" : ""}" data-deck-id="${escapeHtml(deck.id)}">
-          <div class="deck-choice-header">
-            <div class="deck-choice-title">
-              <span class="deck-checkbox">${isSelected ? "✓" : ""}</span>
-              <span class="deck-name-text">${escapeHtml(deckName)}</span>
-            </div>
-            ${badgeHtml}
-          </div>
-        </button>
-      `;
-    }).join("");
+          return `
+            <button type="button" class="deck-choice-card ${isSelected ? "active" : ""}" data-deck-id="${escapeHtml(deck.id)}">
+              <div class="deck-choice-header">
+                <div class="deck-choice-title">
+                  <span class="deck-checkbox">${isSelected ? "✓" : ""}</span>
+                  <span class="deck-name-text">${escapeHtml(deckName)}</span>
+                </div>
+                <span class="deck-meta-count">${escapeHtml(label)}</span>
+              </div>
+            </button>
+          `;
+        })
+        .join("");
+    }
   }
 
   setText("badgeTotalDecks", t.totalDecksCount(selectedDecks.length, AVAILABLE_DECKS.length));
 
-  // Deck remaining summary & Reset Deck button
   const usageSummary = getSelectedDecksUsageSummary(state);
   const remainingText =
     usageSummary.unit === "cards"
@@ -83,7 +167,7 @@ export function renderSetupScreen() {
     btnResetDeck.classList.toggle("has-used", usageSummary.anyUsed);
   }
 
-  // 2. Mode buttons & lock state
+  // 2. Deck usage mode toggle
   const btnPredefined = document.getElementById("btnModePredefined");
   const btnRandom = document.getElementById("btnModeRandom");
   const disabledNotice = document.getElementById("deckPredefinedDisabledNotice");
@@ -93,8 +177,8 @@ export function renderSetupScreen() {
     .reduce((acc, d) => acc + d.cards.length, 0);
   const totalWords = selectedDecks.reduce((acc, d) => acc + d.wordsCount, 0);
 
-  setText("badgeCardsCount", t.badgeCardsWord(totalPredefinedCards > 0 ? totalPredefinedCards : Math.floor(totalWords / 4)));
-  setText("badgeWordsCount", t.badgeWordsWord(totalWords));
+  setText("badgeCardsCount", String(totalPredefinedCards > 0 ? totalPredefinedCards : Math.floor(totalWords / 4)));
+  setText("badgeWordsCount", String(totalWords));
 
   if (!hasAnyPredefined) {
     if (btnPredefined) {
@@ -102,7 +186,7 @@ export function renderSetupScreen() {
       btnPredefined.classList.remove("active");
       btnPredefined.disabled = true;
     }
-    if (disabledNotice) disabledNotice.style.display = "flex";
+    if (disabledNotice) disabledNotice.style.display = "block";
     if (btnRandom) {
       btnRandom.classList.add("active");
       btnRandom.disabled = false;
@@ -120,7 +204,7 @@ export function renderSetupScreen() {
     }
   }
 
-  // 3. Game Mode Selection (Classic, Hard, Blitz, Marathon) + Extra Cards Stepper
+  // 3. Game Mode Selection (Step 2)
   document.querySelectorAll(".game-mode-card[data-game-mode]").forEach((btn) => {
     const mode = btn.getAttribute("data-game-mode");
     btn.classList.toggle("active", mode === state.gameMode);
@@ -150,7 +234,7 @@ export function renderSetupScreen() {
     }
   }
 
-  // 4. Sand Timer vs Blitz Bank Setting Options
+  // 4. Timer options
   const isBlitz = state.gameMode === "blitz";
   const timerStdGrid = document.getElementById("timerStandardGrid");
   const timerBlitzGrid = document.getElementById("timerBlitzGrid");
@@ -168,11 +252,11 @@ export function renderSetupScreen() {
     btn.classList.toggle("active", val === state.blitzDuration);
   });
 
-  // 5. Rounds buttons (hidden in Marathon mode where clovers are endless)
+  // 5. Rounds & Players (Step 1)
   const isMarathon = state.gameMode === "marathon";
   const roundsWrap = document.getElementById("roundsOptionsWrap");
   const marathonHint = document.getElementById("txtMarathonEndlessHint");
-  if (roundsWrap) roundsWrap.style.display = isMarathon ? "none" : "flex";
+  if (roundsWrap) roundsWrap.style.display = isMarathon ? "none" : "inline-flex";
   if (marathonHint) {
     marathonHint.style.display = isMarathon ? "inline-flex" : "none";
     marathonHint.textContent = t.marathonEndlessHint;
@@ -183,7 +267,6 @@ export function renderSetupScreen() {
     btn.classList.toggle("active", val === state.roundsPerPlayer);
   });
 
-  // 6. Players list
   const container = document.getElementById("playersListContainer");
   if (container) {
     const firstLeaderIdx =
@@ -201,11 +284,11 @@ export function renderSetupScreen() {
           <div class="player-info">
             <div class="player-num">${idx + 1}</div>
             <span class="player-name">${escapeHtml(name)}</span>
-            ${isFirstLeader ? `<span class="player-badge">${escapeHtml(t.firstLeaderBadge)}</span>` : ""}
+            ${isFirstLeader ? `<span class="player-leader-tag">${escapeHtml(t.firstLeaderBadge)}</span>` : ""}
           </div>
           ${
             state.players.length > 2
-              ? `<button type="button" class="btn-del-player" data-action="delete-player" data-idx="${idx}" title="${escapeHtml(t.deletePlayerTooltip)}">✕</button>`
+              ? `<button type="button" class="btn-del-player" data-action="delete-player" data-idx="${idx}" title="${escapeHtml(t.deletePlayerTooltip)}" aria-label="${escapeHtml(t.deletePlayerTooltip)}">✕</button>`
               : ""
           }
         </div>

@@ -12,7 +12,7 @@ const SCOPE_SLUG =
     .replace(/^_+|_+$/g, "") || "root";
 
 const CACHE_PREFIX = `udachnye-slova-so-clover-${SCOPE_SLUG}-`;
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 
 const STATIC_CORE_FILES = [
   "./",
@@ -153,6 +153,16 @@ self.addEventListener("fetch", (event) => {
   // Strictly NEVER intercept cross-origin requests or requests outside THIS app's scope
   if (url.origin !== self.location.origin) return;
   if (!url.href.startsWith(SCOPE_URL)) return;
+
+  // Connectivity probe before safe reinstall: MUST hit real network and NEVER fall back to cache
+  if (url.searchParams.has("_probe")) {
+    event.respondWith(
+      fetch(new Request(req, { cache: "no-store" })).catch(
+        () => new Response("Offline", { status: 503, statusText: "Offline" })
+      )
+    );
+    return;
+  }
 
   const isIconOrImage = /\.(png|svg|ico|webp|jpg|jpeg)$/i.test(url.pathname);
 

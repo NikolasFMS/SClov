@@ -2,22 +2,25 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>Удачные слова (So Clover!)</title>
-    <meta name="description" content="Помощник для игры So Clover! (Удачные слова)" />
+    <meta name="description" content="Помощник для игры So Clover! (Удачные слова) — автономное мобильное приложение" />
     <meta property="og:title" content="Удачные слова (So Clover!)" />
-    <meta property="og:description" content="Помощник для игры So Clover! (Удачные слова)" />
+    <meta property="og:description" content="Кооперативная игра на ассоциации на четырёхлистном клевере — работает полностью оффлайн" />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#15803d" />
+    <meta name="theme-color" content="#071510" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Удачные слова" />
+    <meta name="apple-mobile-web-app-title" content="Удач. слова" />
+    <meta name="format-detection" content="telephone=no" />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="shortcut icon" href="./favicon.ico" />
-    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-    <!-- Modular Application Stylesheet -->
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
     <link rel="stylesheet" href="./css/style.css" />
     <script>
       (function () {
@@ -36,581 +39,845 @@
             theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
           }
           document.documentElement.setAttribute("data-theme", theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute("content", theme === "light" ? "#f2f7f4" : "#071510");
+          }
         } catch (e) {}
       })();
     </script>
   </head>
   <body>
-    <!-- Top Navbar -->
-    <header class="app-header">
-      <!-- Clickable Logo triggers new game / reset confirmation -->
-      <button id="btnHeaderLogo" class="header-logo-btn" title="Нажмите на логотип для сброса/новой игры">
-        <div class="header-logo-icon">
-          <svg viewBox="0 0 24 24">
-            <path d="M12 2C9.5 2 7.5 4 7.5 6.5C7.5 7.8 8.1 9 9 9.8C8.2 9 7 8.5 5.5 8.5C3 8.5 1 10.5 1 13C1 15.5 3 17.5 5.5 17.5C6.8 17.5 8 16.9 8.8 16C8 16.8 7.5 18 7.5 19.5C7.5 22 9.5 24 12 24C14.5 24 16.5 22 16.5 19.5C16.5 18.2 15.9 17 15 16.2C15.8 17 17 17.5 18.5 17.5C21 17.5 23 15.5 23 13C23 10.5 21 8.5 18.5 8.5C17.2 8.5 16 9.1 15.2 10C16 9.2 16.5 8 16.5 6.5C16.5 4 14.5 2 12 2Z"/>
-          </svg>
-        </div>
-        <div class="header-title-box">
-          <div class="header-title-row">
-            <span id="txtHeaderTitle" class="header-title">Удачные слова</span>
-          </div>
-        </div>
-      </button>
-
-      <!-- Right Header Actions (Score, Quick Settings, Install, Rules) -->
-      <div class="header-actions">
-        <div id="scoreBadge" class="score-badge">
-          <span id="txtScoreLabel">Счёт:</span>
-          <span id="txtScoreValue" class="score-value">0</span>
-        </div>
-
-        <!-- Standalone Language Switcher Button (RU / EN) -->
-        <button id="btnToggleLang" class="btn-header btn-lang" type="button" title="Сменить язык / Switch Language" aria-label="Сменить язык / Switch Language">
-          <span id="lblCurrentLang">RU</span>
+    <div class="app-shell">
+      <!-- Minimal Top Bar: ONLY Logo (Exit/Reset Modal), Language Switcher, Settings -->
+      <header class="app-header">
+        <button
+          id="btnHeaderLogo"
+          class="header-logo-btn"
+          type="button"
+          title="Выход / Новая игра"
+          aria-label="Выход / Новая игра"
+        >
+          <span class="header-logo-mark" aria-hidden="true">
+            <img src="./pwa-192x192.png" alt="" width="34" height="34" />
+          </span>
+          <span id="txtHeaderTitle" class="header-title">Удачные слова</span>
         </button>
 
-        <!-- Quick Settings Modal Trigger (Sound, Vibration, Theme, Language) -->
-        <button id="btnOpenSettings" class="btn-header btn-icon-only" type="button" title="Быстрые настройки" aria-label="Быстрые настройки">
-          ⚙️
-        </button>
+        <div class="header-actions">
+          <button
+            id="btnToggleLang"
+            class="btn-header btn-lang"
+            type="button"
+            title="Сменить язык / Switch Language"
+            aria-label="Сменить язык / Switch Language"
+          >
+            <span id="lblCurrentLang">RU</span>
+          </button>
 
-        <!-- PWA Install Button -->
-        <button id="btnPwaInstall" class="btn-header btn-install-highlight" type="button" style="display: none;">
-          📲 <span id="txtInstallBtn">Установить</span>
-        </button>
-
-        <!-- Rules Button -->
-        <button id="btnOpenRules" class="btn-header btn-icon-only" type="button" title="Правила игры" aria-label="Правила игры">
-          📖
-        </button>
-      </div>
-    </header>
-
-    <!-- Main Game Container -->
-    <main class="app-main">
-      <!-- 1. SETUP SCREEN -->
-      <section id="screenSetup" class="screen-section active">
-        <div class="hero-block">
-          <h1 id="txtHeroTitle" class="hero-title">Удачные слова</h1>
-        </div>
-
-        <!-- 1. DECK SELECTION (Выбор колоды) -->
-        <div class="card-box" id="boxDeckSelect">
-          <div class="card-box-header">
-            <div class="card-box-title">📚 <span id="txtDeckSelectHeader">Выбор колод</span></div>
-            <span class="version-tag" id="badgeTotalDecks">1 из 21</span>
-          </div>
-          <div id="decksListContainer" class="decks-grid">
-            <!-- Dynamically populated from built-in and discovered decks -->
-          </div>
-          <div class="deck-memory-bar">
-            <span id="txtDeckRemainingInfo" class="deck-remaining-info">Осталось: 220 из 220 карт</span>
-            <button type="button" id="btnResetDeckHistory" class="btn-header btn-reset-deck" disabled>
-              ↺ <span id="txtResetDeckBtn">Сбросить колоду</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 2. DECK USAGE MODE (Режим использования колоды) -->
-        <div class="card-box" id="boxDeckMode">
-          <div class="card-box-header">
-            <div class="card-box-title">⚙️ <span id="txtDeckModeHeader">Режим колоды</span></div>
-          </div>
-          <div class="mode-grid">
-            <button id="btnModePredefined" class="mode-card-btn active" type="button">
-              <div class="mode-card-title">
-                <span id="txtModePredefinedTitle">Оригинальные карты</span>
-                <span class="version-tag" id="badgeCardsCount">220 карт</span>
-              </div>
-              <div id="deckPredefinedDisabledNotice" class="mode-disabled-badge" style="display: none;">
-                ⚠️ <span id="txtPredefinedDisabled">Только слова</span>
-              </div>
-            </button>
-
-            <button id="btnModeRandom" class="mode-card-btn" type="button">
-              <div class="mode-card-title">
-                <span id="txtModeRandomTitle">Случайная комбинация</span>
-                <span class="version-tag" id="badgeWordsCount">880 слов</span>
-              </div>
-            </button>
-          </div>
-        </div>
-
-        <!-- 3. GAME MODE (Режим игры) -->
-        <div class="card-box" id="boxGameMode">
-          <div class="card-box-header">
-            <div class="card-box-title">🎮 <span id="txtGameModeHeader">Режим игры</span></div>
-            <span class="version-tag" id="badgeMarathonBest" style="display: none;">Рекорд: 0</span>
-          </div>
-          <div class="game-mode-grid">
-            <button type="button" class="game-mode-card active" data-game-mode="classic" id="btnGameModeClassic">
-              <div class="game-mode-top">
-                <span class="game-mode-name">🍀 <span id="txtGameModeClassicTitle">Классика</span></span>
-                <span class="game-mode-badge" id="txtGameModeClassicBadge">Стандарт</span>
-              </div>
-            </button>
-
-            <button type="button" class="game-mode-card" data-game-mode="hard" id="btnGameModeHard">
-              <div class="game-mode-top">
-                <span class="game-mode-name">🔥 <span id="txtGameModeHardTitle">Сложный</span></span>
-                <span class="game-mode-badge game-mode-badge--amber" id="txtGameModeHardBadge">2+ ловушки · бонус</span>
-              </div>
-            </button>
-
-            <button type="button" class="game-mode-card" data-game-mode="blitz" id="btnGameModeBlitz">
-              <div class="game-mode-top">
-                <span class="game-mode-name">⚡ <span id="txtGameModeBlitzTitle">Блиц-партия</span></span>
-                <span class="game-mode-badge game-mode-badge--blue" id="txtGameModeBlitzBadge">Общий таймер</span>
-              </div>
-            </button>
-
-            <button type="button" class="game-mode-card" data-game-mode="marathon" id="btnGameModeMarathon">
-              <div class="game-mode-top">
-                <span class="game-mode-name">❤️ <span id="txtGameModeMarathonTitle">Марафон</span></span>
-                <span class="game-mode-badge game-mode-badge--rose" id="txtGameModeMarathonBadge">3 жизни ❤️</span>
-              </div>
-            </button>
-          </div>
-
-          <div class="extra-cards-control">
-            <div class="extra-cards-label-wrap">
-              <span class="extra-cards-label">🃏 <span id="txtExtraCardsLabel">Доп. карты (ловушки)</span></span>
-              <span id="txtExtraCardsTotal" class="extra-cards-total">в лотке: 5</span>
-            </div>
-            <div class="extra-cards-stepper">
-              <button type="button" id="btnExtraCardsDec" class="btn-stepper" aria-label="−">−</button>
-              <span id="txtExtraCardsCount" class="extra-cards-value">+1</span>
-              <button type="button" id="btnExtraCardsInc" class="btn-stepper" aria-label="+">+</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- 4. SAND TIMER / BLITZ BANK -->
-        <div class="card-box" id="boxTimerSelect">
-          <div class="card-box-header">
-            <div class="card-box-title">⏳ <span id="txtTimerSelectHeader">Песочный таймер (Ход команды)</span></div>
-          </div>
-          <div id="timerStandardGrid" class="timer-control-grid">
-            <button type="button" class="btn-timer-opt" data-timer="0" id="btnTimer0">Без таймера</button>
-            <button type="button" class="btn-timer-opt" data-timer="60" id="btnTimer60">1 мин</button>
-            <button type="button" class="btn-timer-opt active" data-timer="120" id="btnTimer120">2 мин</button>
-            <button type="button" class="btn-timer-opt" data-timer="180" id="btnTimer180">3 мин</button>
-            <button type="button" class="btn-timer-opt" data-timer="300" id="btnTimer300">5 мин</button>
-          </div>
-          <div id="timerBlitzGrid" class="timer-blitz-grid" style="display: none;">
-            <button type="button" class="btn-timer-opt btn-blitz-opt" data-blitz="300" id="btnBlitz300">5 мин</button>
-            <button type="button" class="btn-timer-opt btn-blitz-opt active" data-blitz="480" id="btnBlitz480">8 мин</button>
-            <button type="button" class="btn-timer-opt btn-blitz-opt" data-blitz="600" id="btnBlitz600">10 мин</button>
-            <button type="button" class="btn-timer-opt btn-blitz-opt" data-blitz="900" id="btnBlitz900">15 мин</button>
-          </div>
-        </div>
-
-        <!-- 5. PLAYERS ROSTER -->
-        <div class="card-box">
-          <div class="card-box-header">
-            <div class="card-box-title">👥 <span id="txtPlayersHeader">Игроки</span></div>
-          </div>
-
-          <div id="playersListContainer" class="players-list"></div>
-
-          <form id="formAddPlayer" class="add-player-form">
-            <input type="text" id="inputNewPlayer" class="input-text" placeholder="Имя игрока..." maxlength="20" required />
-            <button type="submit" class="btn-add" id="btnAddPlayer">+ Добавить</button>
-          </form>
-
-          <div class="rounds-control">
-            <span id="txtCloversPerPlayer">Клеверов на игрока:</span>
-            <div id="roundsOptionsWrap" class="rounds-btns">
-              <button type="button" class="btn-round-opt active" data-rounds="1">1</button>
-              <button type="button" class="btn-round-opt" data-rounds="2">2</button>
-            </div>
-            <span id="txtMarathonEndlessHint" class="marathon-endless-hint" style="display: none;">
-              Бесконечная серия · 3 жизни ❤️❤️❤️
-            </span>
-          </div>
-        </div>
-
-        <button type="button" id="btnStartGame" class="btn-start-game">
-          ▶ <span id="txtStartGameBtn">Начать партию</span>
-        </button>
-      </section>
-
-      <!-- 2. LEADER INTRO (PRIVACY SCREEN) -->
-      <section id="screenLeaderIntro" class="screen-section">
-        <div class="privacy-box">
-          <div class="privacy-icon">
-            <svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 6c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.9c-3.11-1.12-5.4-4.52-5.4-8.9V6.3l5.4-2.4 5.4 2.4v5.7c0 4.38-2.29 7.78-5.4 8.9z"/></svg>
-          </div>
-          <div id="txtLeaderRoundNumber" class="leader-round-kicker">Раунд 1 из 3</div>
-          <div id="txtLeaderModeStatus" class="mode-status-pill" style="display: none;"></div>
-          <h2 id="txtLeaderPassTitle" class="privacy-heading">Передайте телефон ведущему:</h2>
-          <div id="txtLeaderNameIntro" class="leader-name-highlight">Алиса</div>
-          <button type="button" id="btnUnlockLeader" class="btn-action-primary">
-            👁️ <span id="txtOpenMyClover">Открыть мой клевер</span>
+          <button
+            id="btnOpenSettings"
+            class="btn-header btn-icon-only"
+            type="button"
+            title="Настройки"
+            aria-label="Настройки"
+          >
+            <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"
+              />
+            </svg>
           </button>
         </div>
-      </section>
+      </header>
 
-      <!-- 3. LEADER WRITING SCREEN -->
-      <section id="screenLeaderWriting" class="screen-section">
-        <div class="status-bar-pill">
-          <div class="status-bar-label"><span id="txtLeaderLabel">Ведущий</span>: <strong id="txtLeaderNameBadge" class="text-green-accent">Алиса</strong></div>
-          <div class="status-bar-label"><span id="txtCluesCountLabel">Намёки</span>: <span id="txtCluesCountBadge" class="version-tag">0 / 4</span></div>
-        </div>
-
-        <!-- Clover Board Area -->
-        <div id="boardContainerLeader" class="clover-container"></div>
-
-        <!-- 4 Clues Inputs Form -->
-        <div class="clues-input-box">
-          <div class="clues-box-heading">
-            ✍️ <span id="txtRecord4CluesTitle">Запись 4 намёков</span>
-          </div>
-
-          <!-- North -->
-          <div class="clue-input-item">
-            <div class="clue-input-header">
-              <span class="clue-input-label">⬆️ <span id="lblNorth">Верхний намёк</span></span>
-              <span class="clue-input-words" id="previewWordsNorth">—</span>
+      <!-- Main Single-Viewport Stage -->
+      <main class="app-main">
+        <!-- ================================================================
+             1. HOME HUB SCREEN (Zero-Scroll Start Screen)
+             ================================================================ -->
+        <section id="screenSetup" class="screen-section active" data-screen-order="0">
+          <div class="home-stage">
+            <div class="home-hero">
+              <div class="home-emblem-wrap">
+                <img
+                  src="./pwa-512x512.png"
+                  alt="Удачные слова"
+                  class="home-emblem-img"
+                  width="92"
+                  height="92"
+                />
+              </div>
+              <h1 id="txtHeroTitle" class="home-title">Удачные слова</h1>
+              <p id="txtHomeSummaryLine" class="home-summary-line">Классика · 3 игрока · 1 колода</p>
             </div>
-            <input type="text" id="inputClueNorth" class="input-clue-field" placeholder="Одно слово-ассоциация..." maxlength="25" />
-          </div>
 
-          <!-- East -->
-          <div class="clue-input-item">
-            <div class="clue-input-header">
-              <span class="clue-input-label">➡️ <span id="lblEast">Правый намёк</span></span>
-              <span class="clue-input-words" id="previewWordsEast">—</span>
-            </div>
-            <input type="text" id="inputClueEast" class="input-clue-field" placeholder="Одно слово-ассоциация..." maxlength="25" />
-          </div>
-
-          <!-- South -->
-          <div class="clue-input-item">
-            <div class="clue-input-header">
-              <span class="clue-input-label">⬇️ <span id="lblSouth">Нижний намёк</span></span>
-              <span class="clue-input-words" id="previewWordsSouth">—</span>
-            </div>
-            <input type="text" id="inputClueSouth" class="input-clue-field" placeholder="Одно слово-ассоциация..." maxlength="25" />
-          </div>
-
-          <!-- West -->
-          <div class="clue-input-item">
-            <div class="clue-input-header">
-              <span class="clue-input-label">⬅️ <span id="lblWest">Левый намёк</span></span>
-              <span class="clue-input-words" id="previewWordsWest">—</span>
-            </div>
-            <input type="text" id="inputClueWest" class="input-clue-field" placeholder="Одно слово-ассоциация..." maxlength="25" />
-          </div>
-        </div>
-
-        <div style="display: flex; gap: 8px; width: 100%;">
-          <button type="button" id="btnRerollLeaderCards" class="btn-header" style="padding: 12px 14px; font-size: 13px;">
-            🔀 <span id="txtRerollBtn">Другие 4 карты</span>
-          </button>
-          <button type="button" id="btnFinishLeaderTurn" class="btn-action-primary" style="flex: 1;" disabled>
-            ✓ <span id="txtCloverReadyBtn">Заполните все 4 намёка</span>
-          </button>
-        </div>
-      </section>
-
-      <!-- 4. TEAM HANDOFF SCREEN -->
-      <section id="screenTeamHandoff" class="screen-section">
-        <div class="privacy-box">
-          <div class="privacy-icon privacy-icon--team">
-            <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-          </div>
-          <h2 id="txtTeamTurnTitle" class="team-handoff-title">Ход команды!</h2>
-          <div id="txtLeaderSilentNotice" class="notice-banner-amber">
-            🤫 Ведущий молчит!
-          </div>
-          <div id="txtBlitzHandoffNote" class="blitz-handoff-note" style="display: none;"></div>
-          <button type="button" id="btnStartTeamGuessing" class="btn-action-primary">
-            ✓ <span id="txtTeamReadyBtn">Начать отгадывание</span>
-          </button>
-        </div>
-      </section>
-
-      <!-- 5. TEAM GUESSING SCREEN -->
-      <section id="screenTeamGuessing" class="screen-section">
-        <div class="status-bar-pill" style="margin-bottom: 8px;">
-          <div class="status-bar-label"><span id="txtCloverOfLabel">Клевер</span>: <strong id="txtGuessingLeaderName" class="text-green-accent">Алиса</strong></div>
-          <div class="status-bar-badges">
-            <div id="badgeModeHud" class="mode-hud-badge" style="display: none;"></div>
-            <div id="badgeAttemptNum" class="version-tag attempt-badge">
-              Попытка 1 из 2
-            </div>
-          </div>
-        </div>
-
-        <!-- Sand Timer Widget (Countdown, Progress bar, Controls) -->
-        <div id="timerWidget" class="timer-widget" style="display: none;">
-          <div class="timer-top-row">
-            <div class="timer-display-group">
-              <span id="timerHourglass" class="timer-hourglass">⏳</span>
-              <span id="timerDigits" class="timer-digits">02:00</span>
-            </div>
-            <div class="timer-actions">
-              <button type="button" id="btnTimerAdd30" class="btn-timer-action" title="+30 секунд">+30 с</button>
-              <button type="button" id="btnTimerToggle" class="btn-timer-action" title="Пауза / Старт">⏸️</button>
-            </div>
-          </div>
-          <div class="timer-bar-track">
-            <div id="timerBarFill" class="timer-bar-fill" style="width: 100%;"></div>
-          </div>
-        </div>
-
-        <!-- Banner shown when time expires -->
-        <div id="timerExpiredBanner" class="timer-expired-banner">
-          <div>⏰ <span id="txtTimerExpiredNotice">Время вышло! Обсуждение окончено — проверьте решение.</span></div>
-          <button type="button" id="btnDismissTimerBanner" class="btn-header" style="font-size: 10px; padding: 2px 6px;">✕</button>
-        </div>
-
-        <!-- Clover Board Area -->
-        <div id="boardContainerTeam" class="clover-container"></div>
-
-        <!-- Tray of Available Cards -->
-        <div class="tray-box">
-          <div id="trayCardsContainer" class="tray-cards-row"></div>
-          <div class="tray-header tray-footer">
-            <div class="tray-header-info">
-              <div class="tray-title" id="txtTrayTitle">Лоток · 5 карт</div>
-            </div>
-            <div class="tray-header-actions">
-              <button type="button" id="btnShuffleTray" class="btn-header btn-tray-compact" title="Перемешать карты в лотке">
-                🔀 <span id="txtShuffleTrayBtn">Перемешать</span>
+            <!-- 3 Quick-Config Cards (Jump directly to dedicated single-screen steps) -->
+            <div class="home-config-grid">
+              <button type="button" class="config-tile" id="btnGoSetupPlayers">
+                <div class="config-tile-top">
+                  <span class="config-tile-label" id="txtHomePlayersLabel">Игроки</span>
+                  <svg class="tile-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 6l6 6-6 6" />
+                  </svg>
+                </div>
+                <div class="config-tile-value" id="txtHomePlayersValue">3 игрока</div>
+                <div class="config-tile-sub" id="txtHomePlayersSub">1 клевер · Алиса</div>
               </button>
-              <button type="button" id="btnClearBoardToTray" class="btn-header btn-tray-compact">
-                ↺ <span id="txtResetTrayBtn">Сброс в лоток</span>
+
+              <button type="button" class="config-tile" id="btnGoSetupMode">
+                <div class="config-tile-top">
+                  <span class="config-tile-label" id="txtHomeModeLabel">Режим</span>
+                  <svg class="tile-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 6l6 6-6 6" />
+                  </svg>
+                </div>
+                <div class="config-tile-value" id="txtHomeModeValue">Классика</div>
+                <div class="config-tile-sub" id="txtHomeModeSub">+1 ловушка · 2 мин</div>
+              </button>
+
+              <button type="button" class="config-tile config-tile--wide" id="btnGoSetupDecks">
+                <div class="config-tile-top">
+                  <span class="config-tile-label" id="txtHomeDecksLabel">Колоды и словари</span>
+                  <svg class="tile-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 6l6 6-6 6" />
+                  </svg>
+                </div>
+                <div class="config-tile-row-bottom">
+                  <div class="config-tile-value" id="txtHomeDecksValue">Оригинал</div>
+                  <div class="config-tile-sub" id="txtHomeDecksSub">220 из 220 карт</div>
+                </div>
+              </button>
+            </div>
+
+            <!-- Secondary Compact Actions Row -->
+            <div class="home-secondary-row">
+              <button type="button" class="btn-soft-tile" id="btnStartWizard">
+                <svg class="icon-svg-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 6h16M4 12h10M4 18h6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none" />
+                </svg>
+                <span id="txtWizardBtn">Настроить по шагам</span>
+              </button>
+
+              <button type="button" class="btn-soft-tile" id="btnOpenRules">
+                <svg class="icon-svg-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5V5.5z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" />
+                  <path d="M8 7h8M8 11h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none" />
+                </svg>
+                <span id="txtRulesBtn">Правила</span>
+              </button>
+            </div>
+
+            <!-- Compact In-App Install Banner (Hidden automatically in standalone PWA mode) -->
+            <button type="button" id="btnHomePwaInstall" class="home-install-strip" style="display: none;">
+              <span class="home-install-icon" aria-hidden="true">
+                <svg class="icon-svg-sm" viewBox="0 0 24 24">
+                  <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+                </svg>
+              </span>
+              <span class="home-install-text" id="txtHomeInstallBanner">Установить на экран «Домой» (работает оффлайн)</span>
+            </button>
+          </div>
+
+          <div class="screen-footer-dock">
+            <button type="button" id="btnStartGame" class="btn-action-primary btn-action-hero">
+              <svg class="icon-svg-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M8 5v14l11-7z" fill="currentColor" />
+              </svg>
+              <span id="txtStartGameBtn">Начать партию</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             2. WIZARD STEP 1/3: PLAYERS & ROUNDS (Zero-Scroll)
+             ================================================================ -->
+        <section id="screenSetupPlayers" class="screen-section" data-screen-order="1">
+          <div class="wizard-header">
+            <div class="wizard-title-row">
+              <h2 id="txtPlayersHeader" class="wizard-title">Игроки</h2>
+              <span id="txtWizardStep1" class="wizard-step-meta">Шаг 1 из 3</span>
+            </div>
+            <div class="wizard-progress-track" aria-hidden="true">
+              <div class="wizard-progress-fill" style="width: 33.3%;"></div>
+            </div>
+          </div>
+
+          <div class="wizard-body wizard-body--flex">
+            <div class="wizard-hint-line" id="txtLeaderTapHint">
+              Нажмите на игрока, чтобы выбрать 1-го ведущего
+            </div>
+
+            <div id="playersListContainer" class="players-list scroll-area"></div>
+
+            <form id="formAddPlayer" class="add-player-form">
+              <input
+                type="text"
+                id="inputNewPlayer"
+                class="input-text"
+                placeholder="Имя игрока..."
+                maxlength="20"
+                autocomplete="off"
+                required
+              />
+              <button type="submit" class="btn-add" id="btnAddPlayer">+ Добавить</button>
+            </form>
+
+            <div class="rounds-control">
+              <span id="txtCloversPerPlayer" class="rounds-label">Клеверов на игрока</span>
+              <div id="roundsOptionsWrap" class="segmented-mini">
+                <button type="button" class="btn-round-opt active" data-rounds="1">1</button>
+                <button type="button" class="btn-round-opt" data-rounds="2">2</button>
+              </div>
+              <span id="txtMarathonEndlessHint" class="marathon-endless-hint" style="display: none;">
+                Бесконечная серия · 3 жизни
+              </span>
+            </div>
+          </div>
+
+          <div class="screen-footer-dock screen-footer-dock--split">
+            <button type="button" id="btnPlayersBack" class="btn-dock-secondary">
+              ← <span id="txtBackHome1">Меню</span>
+            </button>
+            <button type="button" id="btnPlayersNext" class="btn-action-primary">
+              <span id="txtNextToMode">Далее: Режим</span> →
+            </button>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             3. WIZARD STEP 2/3: MODE, TRAPS & TIMER (Zero-Scroll)
+             ================================================================ -->
+        <section id="screenSetupMode" class="screen-section" data-screen-order="2">
+          <div class="wizard-header">
+            <div class="wizard-title-row">
+              <h2 id="txtGameModeHeader" class="wizard-title">Режим игры</h2>
+              <div class="wizard-meta-group">
+                <span id="badgeMarathonBest" class="wizard-record-meta" style="display: none;">Рекорд: 0</span>
+                <span id="txtWizardStep2" class="wizard-step-meta">Шаг 2 из 3</span>
+              </div>
+            </div>
+            <div class="wizard-progress-track" aria-hidden="true">
+              <div class="wizard-progress-fill" style="width: 66.6%;"></div>
+            </div>
+          </div>
+
+          <div class="wizard-body">
+            <div class="game-mode-grid">
+              <button type="button" class="game-mode-card active" data-game-mode="classic" id="btnGameModeClassic">
+                <div class="game-mode-name" id="txtGameModeClassicTitle">Классика</div>
+                <div class="game-mode-sub" id="txtGameModeClassicBadge">Стандарт · 2 попытки</div>
+              </button>
+
+              <button type="button" class="game-mode-card" data-game-mode="hard" id="btnGameModeHard">
+                <div class="game-mode-name" id="txtGameModeHardTitle">Сложный</div>
+                <div class="game-mode-sub" id="txtGameModeHardBadge">2+ ловушки · бонус</div>
+              </button>
+
+              <button type="button" class="game-mode-card" data-game-mode="blitz" id="btnGameModeBlitz">
+                <div class="game-mode-name" id="txtGameModeBlitzTitle">Блиц-партия</div>
+                <div class="game-mode-sub" id="txtGameModeBlitzBadge">Общий таймер · +30с</div>
+              </button>
+
+              <button type="button" class="game-mode-card" data-game-mode="marathon" id="btnGameModeMarathon">
+                <div class="game-mode-name" id="txtGameModeMarathonTitle">Марафон</div>
+                <div class="game-mode-sub" id="txtGameModeMarathonBadge">3 жизни · без лимита</div>
+              </button>
+            </div>
+
+            <!-- Extra Distractor Cards Stepper -->
+            <div class="setting-panel-row">
+              <div class="setting-panel-info">
+                <span class="setting-panel-title" id="txtExtraCardsLabel">Доп. карты (ловушки)</span>
+                <span id="txtExtraCardsTotal" class="setting-panel-sub">в лотке: 5</span>
+              </div>
+              <div class="extra-cards-stepper">
+                <button type="button" id="btnExtraCardsDec" class="btn-stepper" aria-label="Уменьшить">−</button>
+                <span id="txtExtraCardsCount" class="extra-cards-value">+1</span>
+                <button type="button" id="btnExtraCardsInc" class="btn-stepper" aria-label="Увеличить">+</button>
+              </div>
+            </div>
+
+            <!-- Sand Timer / Blitz Time Bank -->
+            <div class="setting-panel-block">
+              <div class="setting-panel-title" id="txtTimerSelectHeader">Песочный таймер (Ход команды)</div>
+              <div id="timerStandardGrid" class="timer-control-grid">
+                <button type="button" class="btn-timer-opt" data-timer="0" id="btnTimer0">Выкл</button>
+                <button type="button" class="btn-timer-opt" data-timer="60" id="btnTimer60">1 м</button>
+                <button type="button" class="btn-timer-opt active" data-timer="120" id="btnTimer120">2 м</button>
+                <button type="button" class="btn-timer-opt" data-timer="180" id="btnTimer180">3 м</button>
+                <button type="button" class="btn-timer-opt" data-timer="300" id="btnTimer300">5 м</button>
+              </div>
+              <div id="timerBlitzGrid" class="timer-blitz-grid" style="display: none;">
+                <button type="button" class="btn-timer-opt btn-blitz-opt" data-blitz="300" id="btnBlitz300">5 мин</button>
+                <button type="button" class="btn-timer-opt btn-blitz-opt active" data-blitz="480" id="btnBlitz480">8 мин</button>
+                <button type="button" class="btn-timer-opt btn-blitz-opt" data-blitz="600" id="btnBlitz600">10 мин</button>
+                <button type="button" class="btn-timer-opt btn-blitz-opt" data-blitz="900" id="btnBlitz900">15 мин</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="screen-footer-dock screen-footer-dock--split">
+            <button type="button" id="btnModeBack" class="btn-dock-secondary">
+              ← <span id="txtBackToPlayers">Игроки</span>
+            </button>
+            <button type="button" id="btnModeNext" class="btn-action-primary">
+              <span id="txtNextToDecks">Далее: Колоды</span> →
+            </button>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             4. WIZARD STEP 3/3: DECKS & WORD MODE (Zero-Scroll)
+             ================================================================ -->
+        <section id="screenSetupDecks" class="screen-section" data-screen-order="3">
+          <div class="wizard-header">
+            <div class="wizard-title-row">
+              <h2 id="txtDeckSelectHeader" class="wizard-title">Колоды</h2>
+              <div class="wizard-meta-group">
+                <span id="badgeTotalDecks" class="wizard-count-meta">1 / 21</span>
+                <span id="txtWizardStep3" class="wizard-step-meta">Шаг 3 из 3</span>
+              </div>
+            </div>
+            <div class="wizard-progress-track" aria-hidden="true">
+              <div class="wizard-progress-fill" style="width: 100%;"></div>
+            </div>
+          </div>
+
+          <div class="wizard-body wizard-body--flex">
+            <!-- Deck Usage Mode Segmented Control -->
+            <div class="deck-mode-segment" role="group">
+              <button id="btnModePredefined" class="deck-seg-btn active" type="button">
+                <span id="txtModePredefinedTitle">Карты</span>
+                <span class="deck-seg-count" id="badgeCardsCount">220</span>
+              </button>
+              <button id="btnModeRandom" class="deck-seg-btn" type="button">
+                <span id="txtModeRandomTitle">Случайные слова</span>
+                <span class="deck-seg-count" id="badgeWordsCount">880</span>
+              </button>
+            </div>
+            <div id="deckPredefinedDisabledNotice" class="mode-disabled-note" style="display: none;">
+              <span id="txtPredefinedDisabled">Только слова — включён случайный режим</span>
+            </div>
+
+            <!-- Deck Search Filter -->
+            <div class="deck-search-wrap">
+              <input
+                type="search"
+                id="inputDeckSearch"
+                class="input-text input-search"
+                placeholder="Поиск колоды..."
+                autocomplete="off"
+              />
+            </div>
+
+            <!-- Internal Scrollable Decks List -->
+            <div id="decksListContainer" class="decks-grid scroll-area"></div>
+
+            <!-- Deck Usage Remaining & Reset -->
+            <div class="deck-memory-bar">
+              <span id="txtDeckRemainingInfo" class="deck-remaining-info">Осталось: 220 из 220 карт</span>
+              <button type="button" id="btnResetDeckHistory" class="btn-inline-reset" disabled>
+                ↺ <span id="txtResetDeckBtn">Сбросить</span>
               </button>
             </div>
           </div>
-        </div>
 
-        <button type="button" id="btnCheckSolution" class="btn-action-primary" disabled>
-          ✓ <span id="txtCheckSolutionBtn">Заполните все 4 слота клевера</span>
-        </button>
-      </section>
+          <div class="screen-footer-dock screen-footer-dock--split">
+            <button type="button" id="btnDecksBack" class="btn-dock-secondary">
+              ← <span id="txtBackToMode">Режим</span>
+            </button>
+            <button type="button" id="btnStartGameFromWizard" class="btn-action-primary">
+              ▶ <span id="txtStartGameWizardBtn">Начать партию</span>
+            </button>
+          </div>
+        </section>
 
-      <!-- 6. ROUND SUMMARY SCREEN -->
-      <section id="screenSummary" class="screen-section">
-        <div class="privacy-box summary-box">
-          <div id="txtSummaryRoundTitle" class="summary-round-kicker">Итоги раунда 1</div>
-          <div id="txtSummaryLivesBadge" class="mode-status-pill" style="display: none;"></div>
-          <div class="summary-stats-row">
-            <div>
-              <div class="summary-stat-label-muted" id="txtSumLeaderLabel">Ведущий</div>
-              <div id="txtSumLeaderName" class="summary-stat-leader">Алиса</div>
-            </div>
-            <div class="summary-stat-divider"></div>
-            <div>
-              <div class="summary-stat-label-amber" id="txtSumRoundPtsLabel">За этот клевер</div>
-              <div id="txtSumRoundPts" class="summary-stat-pts">+6</div>
-            </div>
-            <div class="summary-stat-divider"></div>
-            <div>
-              <div class="summary-stat-label-green" id="txtSumTotalLabel">Общий счёт</div>
-              <div id="txtSumTotalScore" class="summary-stat-total">6</div>
+        <!-- ================================================================
+             5. LEADER INTRO (PRIVACY GATE — Zero-Scroll)
+             ================================================================ -->
+        <section id="screenLeaderIntro" class="screen-section" data-screen-order="4">
+          <div class="gate-stage">
+            <div class="gate-card">
+              <div class="privacy-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 2L4 5.5v6c0 5.1 3.4 9.9 8 11.2 4.6-1.3 8-6.1 8-11.2v-6L12 2zm0 5.5a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6zm0 13.1c-2.7-1-4.8-3.8-5.1-7.4 1.3-1 3.1-1.6 5.1-1.6s3.8.6 5.1 1.6c-.3 3.6-2.4 6.4-5.1 7.4z" />
+                </svg>
+              </div>
+              <div id="txtLeaderRoundNumber" class="gate-kicker">Раунд 1 из 3</div>
+              <div id="txtLeaderScoreMeta" class="gate-meta-line">Счёт: 0</div>
+              <div id="txtLeaderModeStatus" class="mode-status-line" style="display: none;"></div>
+              <h2 id="txtLeaderPassTitle" class="gate-heading">Передайте телефон ведущему</h2>
+              <div id="txtLeaderNameIntro" class="leader-name-highlight">Алиса</div>
+              <p id="txtLeaderAttention" class="gate-hint">
+                Другие игроки не смотрят в экран — ведущий тайно запишет 4 намёка.
+              </p>
             </div>
           </div>
+
+          <div class="screen-footer-dock">
+            <button type="button" id="btnUnlockLeader" class="btn-action-primary btn-action-hero">
+              <span id="txtOpenMyClover">Открыть мой клевер</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             6. LEADER WRITING SCREEN (Interactive Clover + Focus Clue Sheet — Zero-Scroll!)
+             ================================================================ -->
+        <section id="screenLeaderWriting" class="screen-section" data-screen-order="5">
+          <div class="hud-strip">
+            <div class="hud-left">
+              <span id="txtLeaderLabel" class="hud-muted">Ведущий</span>
+              <strong id="txtLeaderNameBadge" class="hud-accent">Алиса</strong>
+            </div>
+            <div class="hud-right">
+              <span id="txtLeaderHudScore" class="hud-score-text">Счёт: 0</span>
+              <span class="hud-sep" aria-hidden="true">·</span>
+              <span id="txtCluesCountBadge" class="hud-count-text">0 / 4</span>
+            </div>
+          </div>
+
+          <div class="game-stage game-stage--leader">
+            <div id="boardContainerLeader" class="clover-container clover-container--interactive"></div>
+
+            <!-- 4 Quick-Tap Clue Progress Chips -->
+            <div class="clue-quick-bar" role="group" aria-label="Намёки">
+              <button type="button" class="clue-chip" data-clue-edge="north" id="chipClueNorth">
+                <span class="clue-chip-dir" id="chipDirNorth">С</span>
+                <span class="clue-chip-val" id="chipValNorth">—</span>
+              </button>
+              <button type="button" class="clue-chip" data-clue-edge="east" id="chipClueEast">
+                <span class="clue-chip-dir" id="chipDirEast">В</span>
+                <span class="clue-chip-val" id="chipValEast">—</span>
+              </button>
+              <button type="button" class="clue-chip" data-clue-edge="south" id="chipClueSouth">
+                <span class="clue-chip-dir" id="chipDirSouth">Ю</span>
+                <span class="clue-chip-val" id="chipValSouth">—</span>
+              </button>
+              <button type="button" class="clue-chip" data-clue-edge="west" id="chipClueWest">
+                <span class="clue-chip-dir" id="chipDirWest">З</span>
+                <span class="clue-chip-val" id="chipValWest">—</span>
+              </button>
+            </div>
+            <div id="txtLeaderBoardTip" class="board-micro-tip">
+              Нажмите на лепесток, чтобы ввести намёк · Поворот карт — кнопкой в центре
+            </div>
+          </div>
+
+          <div class="screen-footer-dock screen-footer-dock--leader">
+            <button type="button" id="btnRerollLeaderCards" class="btn-dock-secondary btn-dock-icon-text">
+              <svg class="icon-svg-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+              </svg>
+              <span id="txtRerollBtn">Новые</span>
+            </button>
+            <button type="button" id="btnFinishLeaderTurn" class="btn-action-primary" disabled>
+              <span id="txtCloverReadyBtn">Заполните все 4 намёка</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             7. TEAM HANDOFF SCREEN (Privacy Gate — Zero-Scroll)
+             ================================================================ -->
+        <section id="screenTeamHandoff" class="screen-section" data-screen-order="6">
+          <div class="gate-stage">
+            <div class="gate-card">
+              <div class="privacy-icon privacy-icon--team">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
+                </svg>
+              </div>
+              <h2 id="txtTeamTurnTitle" class="gate-heading">Ход команды!</h2>
+              <p id="txtTeamPassDesc" class="gate-hint">
+                Передайте телефон игрокам-детективам.
+              </p>
+              <div id="txtLeaderSilentNotice" class="notice-banner-amber">
+                Ведущий молчит и не подсказывает!
+              </div>
+              <div id="txtBlitzHandoffNote" class="blitz-handoff-note" style="display: none;"></div>
+            </div>
+          </div>
+
+          <div class="screen-footer-dock">
+            <button type="button" id="btnStartTeamGuessing" class="btn-action-primary btn-action-hero">
+              <span id="txtTeamReadyBtn">Начать отгадывание</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             8. TEAM GUESSING SCREEN (100dvh Zero-Scroll Tabletop!)
+             ================================================================ -->
+        <section id="screenTeamGuessing" class="screen-section" data-screen-order="7">
+          <div class="hud-strip hud-strip--compact">
+            <div class="hud-left">
+              <span id="txtCloverOfLabel" class="hud-muted">Клевер</span>
+              <strong id="txtGuessingLeaderName" class="hud-accent">Алиса</strong>
+              <span class="hud-sep" aria-hidden="true">·</span>
+              <span id="txtGuessingScore" class="hud-score-text">0</span>
+            </div>
+            <div class="hud-right">
+              <span id="badgeModeHud" class="mode-hud-text" style="display: none;"></span>
+              <span id="badgeAttemptNum" class="attempt-text">Попытка 1/2</span>
+            </div>
+          </div>
+
+          <!-- Ultra-Compact Inline Timer Strip -->
+          <div id="timerWidget" class="timer-widget" style="display: none;">
+            <div class="timer-inline-row">
+              <div class="timer-display-group">
+                <span id="timerHourglass" class="timer-hourglass">⏳</span>
+                <span id="timerDigits" class="timer-digits">02:00</span>
+              </div>
+              <div class="timer-bar-track">
+                <div id="timerBarFill" class="timer-bar-fill" style="width: 100%;"></div>
+              </div>
+              <div class="timer-actions">
+                <button type="button" id="btnTimerAdd30" class="btn-timer-action" title="+30 секунд">+30с</button>
+                <button type="button" id="btnTimerToggle" class="btn-timer-action" title="Пауза / Старт">⏸</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="timerExpiredBanner" class="timer-expired-banner">
+            <span id="txtTimerExpiredNotice">Время вышло! Проверьте решение.</span>
+            <button type="button" id="btnDismissTimerBanner" class="btn-dismiss-mini" aria-label="Закрыть">✕</button>
+          </div>
+
+          <!-- Main Tabletop: Clover Board + Tray -->
+          <div class="game-stage game-stage--team">
+            <div id="boardContainerTeam" class="clover-container clover-container--team"></div>
+
+            <div class="tray-box">
+              <div class="tray-bar">
+                <div class="tray-title" id="txtTrayTitle">Лоток · 5 карт</div>
+                <div class="tray-bar-actions">
+                  <button type="button" id="btnShuffleTray" class="btn-tray-mini" title="Перемешать карты в лотке">
+                    <span id="txtShuffleTrayBtn">Перемешать</span>
+                  </button>
+                  <button type="button" id="btnClearBoardToTray" class="btn-tray-mini">
+                    <span id="txtResetTrayBtn">Сброс</span>
+                  </button>
+                </div>
+              </div>
+              <div id="trayCardsContainer" class="tray-cards-row"></div>
+            </div>
+          </div>
+
+          <div class="screen-footer-dock">
+            <button type="button" id="btnCheckSolution" class="btn-action-primary" disabled>
+              <span id="txtCheckSolutionBtn">Заполните все 4 слота</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             9. ROUND SUMMARY SCREEN (Zero-Scroll Tabbed Reveal!)
+             ================================================================ -->
+        <section id="screenSummary" class="screen-section" data-screen-order="8">
+          <div class="summary-ribbon">
+            <div class="summary-ribbon-col">
+              <span id="txtSummaryRoundTitle" class="summary-kicker">Раунд 1</span>
+              <strong id="txtSumLeaderName" class="summary-leader">Алиса</strong>
+            </div>
+            <div class="summary-ribbon-metrics">
+              <div class="summary-metric">
+                <span class="summary-metric-label" id="txtSumRoundPtsLabel">Клевер</span>
+                <strong id="txtSumRoundPts" class="summary-pts">+6</strong>
+              </div>
+              <div class="summary-metric-div" aria-hidden="true"></div>
+              <div class="summary-metric">
+                <span class="summary-metric-label" id="txtSumTotalLabel">Всего</span>
+                <strong id="txtSumTotalScore" class="summary-total">6</strong>
+              </div>
+            </div>
+          </div>
+
+          <div id="txtSummaryLivesBadge" class="mode-status-line mode-status-line--compact" style="display: none;"></div>
           <div id="txtSumBanner" class="summary-banner">
-            🌟 Блестящий триумф с 1-й попытки (+2 бонусных очка)!
+            Блестящий триумф с 1-й попытки (+2 бонусных очка)!
           </div>
-        </div>
 
-        <!-- Solution toggle buttons -->
-        <div style="display: flex; gap: 8px; margin-bottom: 10px;">
-          <button type="button" id="btnToggleSecretView" class="btn-round-opt active">👁️ <span id="txtOriginalLeader">Оригинал ведущего</span></button>
-          <button type="button" id="btnToggleTeamView" class="btn-round-opt">✨ <span id="txtTeamGuess">Ответ команды</span></button>
-        </div>
-
-        <!-- Board display for summary -->
-        <div id="boardContainerSummary" class="clover-container"></div>
-
-        <!-- Fake card reveal -->
-        <div id="fakeCardBox" class="fake-card-box">
-          <div>
-            <span class="fake-card-label" id="txtFakeCardLabel">Ловушка</span>
+          <!-- 3-Way Segmented Toggle (Original / Team / Distractor Cards) -->
+          <div class="summary-tabs" role="tablist">
+            <button type="button" id="btnToggleSecretView" class="summary-tab active" role="tab">
+              <span id="txtOriginalLeader">Оригинал</span>
+            </button>
+            <button type="button" id="btnToggleTeamView" class="summary-tab" role="tab">
+              <span id="txtTeamGuess">Ответ команды</span>
+            </button>
+            <button type="button" id="btnToggleTrapsView" class="summary-tab" role="tab">
+              <span id="txtFakeCardLabel">Ловушка</span>
+            </button>
           </div>
-          <div id="fakeCardContainer" class="fake-cards-wrap"></div>
-        </div>
 
-        <button type="button" id="btnNextRoundOrFinish" class="btn-action-primary" style="max-width: 440px;">
-          <span id="txtNextRoundBtn">Следующий раунд</span> ➔
-        </button>
-
-        <button type="button" id="btnStopMarathon" class="btn-secondary-outline" style="display: none; max-width: 440px;">
-          <span id="txtStopMarathonBtn">🏁 Завершить марафон</span>
-        </button>
-      </section>
-
-      <!-- 7. GAME OVER SCREEN -->
-      <section id="screenGameOver" class="screen-section">
-        <div class="privacy-box" style="margin: 10px auto 14px;">
-          <div id="iconGameOver" style="font-size: 40px; margin-bottom: 6px;">🏆</div>
-          <h2 id="txtGameOverTitle" class="gameover-title">Партия завершена!</h2>
-          <div id="txtGameOverModeMeta" class="gameover-mode-meta" style="display: none;"></div>
-          <div class="gameover-score-row">
-            <span id="txtFinalScoreValue">0</span> <span class="gameover-points-word" id="txtFinalPointsWord">очков</span>
+          <div class="game-stage game-stage--summary">
+            <div id="boardContainerSummary" class="clover-container clover-container--summary"></div>
+            <div id="summaryTrapsStage" class="summary-traps-stage" style="display: none;">
+              <p id="txtFakeCardDesc" class="summary-traps-desc">Лишние карты, подмешанные в лоток:</p>
+              <div id="fakeCardContainer" class="fake-cards-wrap"></div>
+            </div>
           </div>
-          <div id="txtFinalRankBadge" class="gameover-rank-badge">
-            Мастера Клевера
+
+          <div class="screen-footer-dock screen-footer-dock--summary">
+            <button type="button" id="btnStopMarathon" class="btn-dock-secondary" style="display: none;">
+              <span id="txtStopMarathonBtn">Завершить</span>
+            </button>
+            <button type="button" id="btnNextRoundOrFinish" class="btn-action-primary">
+              <span id="txtNextRoundBtn">Следующий раунд</span> →
+            </button>
           </div>
-          <p id="txtFinalRankDesc" class="gameover-rank-desc">
-            Отличный результат для компании!
-          </p>
-        </div>
+        </section>
 
-        <!-- Chronology of all rounds -->
-        <div class="card-box" style="max-width: 440px;">
-          <div class="card-box-header">
-            <div class="card-box-title" id="txtChronologyTitle">Хроника клеверов</div>
+        <!-- ================================================================
+             10. GAME OVER SCREEN (Zero-Scroll with Internal Chronology List)
+             ================================================================ -->
+        <section id="screenGameOver" class="screen-section" data-screen-order="9">
+          <div class="gameover-hero">
+            <div id="iconGameOver" class="gameover-icon" aria-hidden="true">🏆</div>
+            <h2 id="txtGameOverTitle" class="gameover-title">Партия завершена!</h2>
+            <div id="txtGameOverModeMeta" class="gameover-meta" style="display: none;"></div>
+            <div class="gameover-score-row">
+              <span id="txtFinalScoreValue">0</span>
+              <span class="gameover-points-word" id="txtFinalPointsWord">очков</span>
+            </div>
+            <div id="txtFinalRankBadge" class="gameover-rank-title">Мастера Клевера</div>
+            <p id="txtFinalRankDesc" class="gameover-rank-desc">Отличный результат для компании!</p>
           </div>
-          <div id="chronologyList" style="display: flex; flex-direction: column; gap: 6px;"></div>
+
+          <div class="chronology-panel">
+            <div class="chronology-panel-title" id="txtChronologyTitle">Хроника клеверов</div>
+            <div id="chronologyList" class="chronology-list scroll-area"></div>
+          </div>
+
+          <div class="screen-footer-dock">
+            <button type="button" id="btnPlayAgain" class="btn-action-primary btn-action-hero">
+              <span id="txtPlayAgainBtn">Сыграть новую партию</span>
+            </button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Celebratory Confetti Layer -->
+    <div id="confettiLayer" class="confetti-layer" aria-hidden="true"></div>
+
+    <!-- ==================================================================
+         MODAL: LEADER CLUE FOCUS SHEET (Mobile-Keyboard Friendly!)
+         ================================================================== -->
+    <div id="modalClueEditor" class="modal-backdrop modal-backdrop--sheet">
+      <div class="modal-window modal-sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="modal-header modal-header--compact">
+          <div class="clue-sheet-tabs" role="tablist">
+            <button type="button" class="clue-sheet-tab" data-sheet-edge="north" id="tabSheetNorth">С</button>
+            <button type="button" class="clue-sheet-tab" data-sheet-edge="east" id="tabSheetEast">В</button>
+            <button type="button" class="clue-sheet-tab" data-sheet-edge="south" id="tabSheetSouth">Ю</button>
+            <button type="button" class="clue-sheet-tab" data-sheet-edge="west" id="tabSheetWest">З</button>
+          </div>
+          <button type="button" class="btn-modal-close" id="btnCloseClueEditor" aria-label="Закрыть">&times;</button>
         </div>
+        <div class="modal-body clue-sheet-body">
+          <div id="txtClueSheetDirection" class="clue-sheet-dir-label">Верхний намёк</div>
+          <div class="clue-sheet-pair-box">
+            <span id="txtClueSheetWord1" class="clue-pair-word">Слово 1</span>
+            <span class="clue-pair-plus" aria-hidden="true">+</span>
+            <span id="txtClueSheetWord2" class="clue-pair-word">Слово 2</span>
+          </div>
+          <input
+            type="text"
+            id="inputClueSheet"
+            class="input-clue-sheet"
+            placeholder="Одно слово-ассоциация..."
+            maxlength="25"
+            autocomplete="off"
+            enterkeyhint="next"
+          />
+        </div>
+        <div class="modal-footer modal-footer--sheet">
+          <button type="button" class="btn-dock-secondary" id="btnCluePrev">←</button>
+          <button type="button" class="btn-action-primary" id="btnClueNext">
+            <span id="txtClueNextBtn">Следующий</span> →
+          </button>
+        </div>
+      </div>
+    </div>
 
-        <button type="button" id="btnPlayAgain" class="btn-start-game" style="max-width: 440px;">
-          🔄 <span id="txtPlayAgainBtn">Сыграть новую партию</span>
-        </button>
-      </section>
-    </main>
-
-    <!-- Attempt Result Modal -->
+    <!-- ==================================================================
+         MODAL: ATTEMPT RESULT
+         ================================================================== -->
     <div id="modalAttemptResult" class="modal-backdrop">
-      <div class="modal-window" style="text-align: center; padding: 24px 20px;">
-        <div id="iconAttemptModal" style="font-size: 42px; margin-bottom: 8px;">🌟</div>
+      <div class="modal-window modal-result-window">
+        <div id="iconAttemptModal" class="result-modal-icon">🌟</div>
         <h3 id="titleAttemptModal" class="attempt-modal-title">Блестяще! 6 Очков!</h3>
         <p id="descAttemptModal" class="attempt-modal-desc">Все карты разгаданы с первой попытки!</p>
         <button type="button" id="btnContinueAttempt" class="btn-action-primary">
-          <span id="txtContinueAttemptBtn">Продолжить</span> ➔
+          <span id="txtContinueAttemptBtn">Продолжить</span> →
         </button>
       </div>
     </div>
 
-    <!-- Confirm New Game / Reset Modal -->
+    <!-- ==================================================================
+         MODAL: EXIT / NEW GAME CONFIRMATION (Triggered from Header Logo)
+         ================================================================== -->
     <div id="modalConfirmReset" class="modal-backdrop">
-      <div class="modal-window">
+      <div class="modal-window modal-compact-window">
         <div class="modal-header">
-          <div class="modal-title" id="txtConfirmResetTitle">Начать новую партию?</div>
-          <button type="button" class="btn-modal-close" id="btnCloseConfirmReset">&times;</button>
+          <div class="modal-title" id="txtConfirmResetTitle">Выйти в меню?</div>
+          <button type="button" class="btn-modal-close" id="btnCloseConfirmReset" aria-label="Закрыть">&times;</button>
         </div>
         <div class="modal-body" id="txtConfirmResetBody">
           Текущий прогресс раундов и набранные очки будут сброшены. Вы уверены?
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn-header" id="btnCancelReset">Отмена</button>
-          <button type="button" class="btn-action-primary" id="btnExecuteReset" style="width: auto; padding: 8px 16px; background: #dc2626; color: #ffffff;">Да, сбросить</button>
+          <button type="button" class="btn-dock-secondary" id="btnCancelReset">Отмена</button>
+          <button type="button" class="btn-danger-primary" id="btnExecuteReset">Да, выйти</button>
         </div>
       </div>
     </div>
 
-    <!-- Rules Modal -->
-    <div id="modalRules" class="modal-backdrop">
-      <div class="modal-window">
+    <!-- ==================================================================
+         MODAL: GAME RULES
+         ================================================================== -->
+    <div id="modalRules" class="modal-backdrop modal-backdrop--sheet">
+      <div class="modal-window modal-sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
         <div class="modal-header">
-          <div class="modal-title" id="txtRulesModalTitle">Правила игры: Удачные слова (So Clover!)</div>
-          <button type="button" class="btn-modal-close" id="btnCloseRules">&times;</button>
+          <div class="modal-title" id="txtRulesModalTitle">Правила игры: Удачные слова</div>
+          <button type="button" class="btn-modal-close" id="btnCloseRules" aria-label="Закрыть">&times;</button>
         </div>
-        <div class="modal-body" id="txtRulesModalContent"></div>
+        <div class="modal-body scroll-area" id="txtRulesModalContent"></div>
         <div class="modal-footer">
-          <button type="button" class="btn-action-primary" id="btnAckRules" style="width: auto; padding: 8px 18px;">Понятно</button>
+          <button type="button" class="btn-action-primary" id="btnAckRules">Понятно</button>
         </div>
       </div>
     </div>
 
-    <!-- iOS Safari Install Guide Modal -->
-    <div id="modalIosInstall" class="modal-backdrop">
-      <div class="modal-window">
+    <!-- ==================================================================
+         MODAL: iOS SAFARI INSTALL GUIDE
+         ================================================================== -->
+    <div id="modalIosInstall" class="modal-backdrop modal-backdrop--sheet">
+      <div class="modal-window modal-sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
         <div class="modal-header">
           <div class="modal-title" id="txtIosInstallTitle">Установка на iPhone / iPad</div>
-          <button type="button" class="btn-modal-close" id="btnCloseIosInstall">&times;</button>
+          <button type="button" class="btn-modal-close" id="btnCloseIosInstall" aria-label="Закрыть">&times;</button>
         </div>
-        <div class="modal-body" id="txtIosInstallBody">
-          <p style="margin-bottom: 10px;">Чтобы установить игру на домашний экран и играть полностью оффлайн:</p>
-          <ol style="padding-left: 20px; line-height: 1.7;">
-            <li>Нажмите кнопку <strong>«Поделиться»</strong> (квадрат со стрелкой вверх) на панели Safari.</li>
-            <li>Прокрутите вниз и выберите <strong>«На экран «Домой»</strong> (Add to Home Screen).</li>
-            <li>Нажмите <strong>«Добавить»</strong> — игра появится как отдельное приложение с собственными сохранениями!</li>
-          </ol>
-        </div>
+        <div class="modal-body" id="txtIosInstallBody"></div>
         <div class="modal-footer">
-          <button type="button" class="btn-action-primary" id="btnAckIosInstall" style="width: auto; padding: 8px 18px;">Понятно</button>
+          <button type="button" class="btn-action-primary" id="btnAckIosInstall">Понятно</button>
         </div>
       </div>
     </div>
 
-    <!-- Quick Settings Modal (Mobile-first width, accessible anytime) -->
-    <div id="modalSettings" class="modal-backdrop">
-      <div class="modal-window modal-settings-window">
+    <!-- ==================================================================
+         MODAL: QUICK SETTINGS (Sound, Vibration, Theme, Language, Rules, PWA Install & Safe Reinstall)
+         ================================================================== -->
+    <div id="modalSettings" class="modal-backdrop modal-backdrop--sheet">
+      <div class="modal-window modal-sheet modal-settings-window">
+        <div class="sheet-handle" aria-hidden="true"></div>
         <div class="modal-header">
-          <div class="modal-title" id="txtSettingsModalTitle">Быстрые настройки</div>
-          <button type="button" class="btn-modal-close" id="btnCloseSettings">&times;</button>
+          <div class="modal-title" id="txtSettingsModalTitle">Настройки</div>
+          <button type="button" class="btn-modal-close" id="btnCloseSettings" aria-label="Закрыть">&times;</button>
         </div>
-        <div class="modal-body settings-modal-body">
+        <div class="modal-body settings-modal-body scroll-area">
           <div class="settings-list">
             <!-- Sound Toggle -->
             <div class="settings-row">
-              <div class="prefs-info">
-                <span class="prefs-title" id="txtSoundLabel">🔊 Звуковые эффекты</span>
-              </div>
-              <button type="button" id="btnToggleSound" class="toggle-switch active" role="switch" aria-checked="true" aria-labelledby="txtSoundLabel">
+              <span class="prefs-title" id="txtSoundLabel">Звуковые эффекты</span>
+              <button
+                type="button"
+                id="btnToggleSound"
+                class="toggle-switch active"
+                role="switch"
+                aria-checked="true"
+                aria-labelledby="txtSoundLabel"
+              >
                 <span class="toggle-knob"></span>
               </button>
             </div>
 
             <!-- Vibration Toggle -->
             <div class="settings-row">
-              <div class="prefs-info">
-                <span class="prefs-title" id="txtVibrationLabel">📳 Вибрация</span>
-              </div>
-              <button type="button" id="btnToggleVibration" class="toggle-switch active" role="switch" aria-checked="true" aria-labelledby="txtVibrationLabel">
+              <span class="prefs-title" id="txtVibrationLabel">Вибрация</span>
+              <button
+                type="button"
+                id="btnToggleVibration"
+                class="toggle-switch active"
+                role="switch"
+                aria-checked="true"
+                aria-labelledby="txtVibrationLabel"
+              >
                 <span class="toggle-knob"></span>
               </button>
             </div>
 
             <!-- Theme Selector -->
             <div class="settings-row settings-row--stacked">
-              <span class="prefs-title" id="txtThemeLabel">🎨 Тема оформления</span>
+              <span class="prefs-title" id="txtThemeLabel">Тема оформления</span>
               <div class="segmented-control" role="group" aria-labelledby="txtThemeLabel">
-                <button type="button" id="btnThemeDark" class="segmented-btn active">🌙 Тёмная</button>
-                <button type="button" id="btnThemeLight" class="segmented-btn">☀️ Светлая</button>
+                <button type="button" id="btnThemeDark" class="segmented-btn active">Тёмная</button>
+                <button type="button" id="btnThemeLight" class="segmented-btn">Светлая</button>
               </div>
             </div>
 
             <!-- Language Selector -->
             <div class="settings-row settings-row--stacked">
-              <span class="prefs-title" id="txtLangLabel">🌐 Язык интерфейса</span>
+              <span class="prefs-title" id="txtLangLabel">Язык интерфейса</span>
               <div class="segmented-control" role="group" aria-labelledby="txtLangLabel">
-                <button type="button" id="btnLangRu" class="segmented-btn active">🇷🇺 Русский</button>
-                <button type="button" id="btnLangEn" class="segmented-btn">🇬🇧 English</button>
+                <button type="button" id="btnLangRu" class="segmented-btn active">Русский</button>
+                <button type="button" id="btnLangEn" class="segmented-btn">English</button>
               </div>
             </div>
 
-            <!-- Safe App Reinstall / Update (preserves local saves & records) -->
+            <!-- Rules Shortcut inside Settings -->
+            <button type="button" id="btnOpenRulesFromSettings" class="settings-action-btn">
+              <span id="txtSettingsRulesBtn">Правила игры</span>
+              <span aria-hidden="true">→</span>
+            </button>
+
+            <!-- Offline PWA Install (Works on GitHub Pages with isolated scope) -->
+            <div class="settings-row settings-row--stacked" id="settingsInstallBlock">
+              <div class="prefs-info">
+                <span class="prefs-title" id="txtInstallSectionTitle">Автономная установка (PWA)</span>
+                <span class="prefs-desc" id="txtInstallSectionDesc">Работает без интернета с собственными сохранениями</span>
+              </div>
+              <button type="button" id="btnPwaInstall" class="btn-install-app">
+                <span id="txtInstallBtn">Установить на устройство</span>
+              </button>
+              <div id="txtPwaInstalledStatus" class="settings-inline-status" style="display: none;">
+                ✓ Приложение установлено автономно
+              </div>
+            </div>
+
+            <!-- Safe App Reinstall / Update (Preserves all saves & sibling GitHub Pages apps) -->
             <div class="settings-row settings-row--stacked settings-row--maintenance">
               <div class="prefs-info">
-                <span class="prefs-title" id="txtReinstallLabel">🔄 Обновление приложения</span>
+                <span class="prefs-title" id="txtReinstallLabel">Обновление приложения</span>
+                <span class="prefs-desc" id="txtReinstallDesc">Обновит кэш этой игры, не затрагивая сохранения и другие приложения</span>
               </div>
               <button type="button" id="btnReinstallApp" class="btn-reinstall-app">
-                🔄 <span id="txtReinstallBtn">Переустановить и обновить</span>
+                <span id="txtReinstallBtn">Переустановить и обновить</span>
               </button>
               <div id="txtReinstallStatus" class="settings-inline-status" style="display: none;" role="status" aria-live="polite"></div>
             </div>
           </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn-action-primary" id="btnDoneSettings" style="width: auto; padding: 8px 20px;">Готово</button>
+          <button type="button" class="btn-action-primary" id="btnDoneSettings">Готово</button>
         </div>
       </div>
     </div>
 
-    <!-- Reload Recovery Toast -->
+    <!-- Reload Recovery / Notification Toast -->
     <div id="restoreToast" class="restore-toast" role="status" aria-live="polite"></div>
 
-    <!-- Offline Mode Status Indicator -->
+    <!-- Offline Mode Status Indicator (Real Connectivity Telemetry) -->
     <div id="offlineIndicator" class="offline-indicator" role="status" aria-live="polite">
       <span class="offline-dot"></span>
-      <span id="txtOfflineBadge">Оффлайн режим — сохранённые данные и колоды активны</span>
+      <span id="txtOfflineBadge">Оффлайн режим — сохранённые данные активны</span>
     </div>
 
     <!-- Complete Vanilla Application Script -->
