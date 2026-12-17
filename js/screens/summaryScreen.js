@@ -212,8 +212,59 @@ export function renderSummaryScreen() {
   }
 }
 
-export function renderGameOverScreen() {
+let scoreCountRafId = null;
+
+export function cancelGameOverScoreAnimation() {
+  if (scoreCountRafId !== null) {
+    cancelAnimationFrame(scoreCountRafId);
+    scoreCountRafId = null;
+  }
+}
+
+function animateFinalScoreCountUp(targetScore) {
+  cancelGameOverScoreAnimation();
+  const scoreEl = document.getElementById("txtFinalScoreValue");
+  if (!scoreEl) return;
+
+  const finalVal = Math.max(0, Math.round(Number(targetScore) || 0));
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (reducedMotion || finalVal <= 0) {
+    scoreEl.textContent = String(finalVal);
+    return;
+  }
+
+  const duration = Math.min(950, Math.max(460, 420 + finalVal * 16));
+  const startTime = performance.now();
+  scoreEl.textContent = "0";
+  scoreEl.classList.remove("is-score-settled");
+
+  const step = (now) => {
+    const progress = Math.min(1, (now - startTime) / duration);
+    // Smooth easeOutExpo
+    const eased = progress >= 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+    const current = Math.round(finalVal * eased);
+    scoreEl.textContent = String(current);
+
+    if (progress < 1) {
+      scoreCountRafId = requestAnimationFrame(step);
+    } else {
+      scoreCountRafId = null;
+      scoreEl.textContent = String(finalVal);
+      scoreEl.classList.add("is-score-settled");
+    }
+  };
+
+  scoreCountRafId = requestAnimationFrame(step);
+}
+
+export function renderGameOverScreen(options = {}) {
+  const { animate = false } = options;
   const t = getT();
+  cancelGameOverScoreAnimation();
   setText("txtFinalScoreValue", state.totalScore);
 
   // Persist Marathon personal record
@@ -279,13 +330,13 @@ export function renderGameOverScreen() {
   setText("txtFinalRankBadge", badge);
   setText("txtFinalRankDesc", desc);
 
-  // Chronology list
+  // Chronology list (staggered entrance via --row-i)
   const listEl = document.getElementById("chronologyList");
   if (listEl) {
     listEl.innerHTML = state.roundHistory
       .map(
         (rh, idx) => `
-        <div class="chronology-row">
+        <div class="chronology-row ${animate ? "chronology-row--enter" : ""}" style="--row-i: ${Math.min(idx, 7)};">
           <div>
             <span class="chronology-round">${escapeHtml(t.chronologyClover(idx + 1))}</span> • <strong>${escapeHtml(rh.leader)}</strong>${rh.lostLife ? " 💔" : ""}
             <div class="chronology-clues">
@@ -297,6 +348,21 @@ export function renderGameOverScreen() {
       `
       )
       .join("");
+  }
+
+  // Celebratory finale hero choreography & score count-up
+  const heroEl = document.querySelector("#screenGameOver .gameover-hero");
+  if (heroEl) {
+    heroEl.classList.remove("gameover-hero--celebrate");
+    if (animate) {
+      // Force clean animation replay on each match finish
+      void heroEl.offsetWidth;
+      heroEl.classList.add("gameover-hero--celebrate");
+    }
+  }
+
+  if (animate) {
+    animateFinalScoreCountUp(state.totalScore);
   }
 }
 

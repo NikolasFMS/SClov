@@ -40,7 +40,15 @@ import {
 } from "./components/cardInspector.js";
 
 // Screen Controllers
-import { renderSetupScreen, setDeckSearchQuery, hasSavedMatch } from "./screens/setupScreen.js";
+import {
+  renderSetupScreen,
+  setDeckSearchQuery,
+  hasSavedMatch,
+  startEditingPlayer,
+  commitEditingPlayer,
+  cancelEditingPlayer,
+  getEditingPlayerIndex
+} from "./screens/setupScreen.js";
 import {
   renderLeaderIntroScreen,
   renderLeaderWritingScreen,
@@ -95,6 +103,7 @@ import {
 import {
   renderSummaryScreen,
   renderGameOverScreen,
+  cancelGameOverScoreAnimation,
   renderRulesContent,
   recordActiveRoundToHistory,
   handleNextRoundOrFinish
@@ -154,45 +163,326 @@ function clearSavedMatchState() {
   state.marathonLives = state.marathonMaxLives || 3;
 }
 
-export function triggerConfetti() {
-  const layer = document.getElementById("confettiLayer");
-  if (!layer) return;
-  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+// ============================================================================
+// CANVAS PHYSICS CONFETTI ENGINE (60fps, DPR-scaled, multi-wave finale)
+// ============================================================================
+const CONFETTI_COLORS = [
+  "#34d399",
+  "#10b981",
+  "#fbbf24",
+  "#fde047",
+  "#60a5fa",
+  "#f472b6",
+  "#a78bfa",
+  "#f8fafc"
+];
 
-  layer.innerHTML = "";
-  const colors = ["#34d399", "#fbbf24", "#10b981", "#fef3c7", "#60a5fa", "#f59e0b"];
-  const count = 28;
+let confettiParticles = [];
+let confettiRafId = null;
+let confettiWaveTimers = [];
+let confettiLastTs = 0;
+let resetLeaderHoldUnlock = () => {};
+
+function resizeConfettiCanvas(canvas) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 375);
+  const h = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 667);
+  const targetW = Math.round(w * dpr);
+  const targetH = Math.round(h * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  return { ctx, w, h };
+}
+
+function drawCloverShape(ctx, r) {
+  const offset = r * 0.56;
+  const leafR = r * 0.54;
+  ctx.beginPath();
+  ctx.arc(0, -offset, leafR, 0, Math.PI * 2);
+  ctx.arc(offset, 0, leafR, 0, Math.PI * 2);
+  ctx.arc(0, offset, leafR, 0, Math.PI * 2);
+  ctx.arc(-offset, 0, leafR, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function spawnConfettiBurst(originX, originY, count, config = {}) {
+  const {
+    angleMin = -Math.PI * 0.8,
+    angleMax = -Math.PI * 0.2,
+    speedMin = 380,
+    speedMax = 780,
+    spreadX = 0,
+    spreadY = 0,
+    gravity = 920,
+    lifeMin = 1.9,
+    lifeMax = 3.1
+  } = config;
+
+  const shapes = ["ribbon", "ribbon", "rect", "circle", "diamond", "clover"];
 
   for (let i = 0; i < count; i++) {
-    const piece = document.createElement("span");
-    piece.className = "confetti-piece";
-    const left = 6 + Math.random() * 88;
-    const dx = Math.round((Math.random() - 0.5) * 150);
-    const rot = Math.round((Math.random() > 0.5 ? 1 : -1) * (360 + Math.random() * 480));
-    const dur = (1.1 + Math.random() * 0.75).toFixed(2);
-    const delay = (Math.random() * 0.24).toFixed(2);
-    const size = 7 + Math.round(Math.random() * 6);
+    const angle = angleMin + Math.random() * (angleMax - angleMin);
+    const speed = speedMin + Math.random() * (speedMax - speedMin);
+    const shape = shapes[Math.floor(Math.random() * shapes.length)];
+    const size = shape === "clover" ? 6.5 + Math.random() * 3.5 : 6 + Math.random() * 6;
 
-    piece.style.left = `${left}%`;
-    piece.style.width = `${size}px`;
-    piece.style.height = `${Math.round(size * 0.72)}px`;
-    piece.style.background = colors[i % colors.length];
-    piece.style.setProperty("--dx", `${dx}px`);
-    piece.style.setProperty("--rot", `${rot}deg`);
-    piece.style.setProperty("--dur", `${dur}s`);
-    piece.style.animationDelay = `${delay}s`;
-    layer.appendChild(piece);
+    confettiParticles.push({
+      x: originX + (Math.random() - 0.5) * spreadX,
+      y: originY + (Math.random() - 0.5) * spreadY,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      gravity: gravity * (0.85 + Math.random() * 0.3),
+      drag: 0.985 - Math.random() * 0.01,
+      wobblePhase: Math.random() * Math.PI * 2,
+      wobbleSpeed: 4 + Math.random() * 5,
+      wobbleAmp: 22 + Math.random() * 36,
+      rot: Math.random() * Math.PI * 2,
+      rotSpeed: (Math.random() > 0.5 ? 1 : -1) * (3 + Math.random() * 7),
+      tiltPhase: Math.random() * Math.PI * 2,
+      tiltSpeed: 5 + Math.random() * 7,
+      size,
+      aspect: shape === "ribbon" ? 0.42 + Math.random() * 0.2 : 0.72 + Math.random() * 0.28,
+      shape,
+      color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+      age: 0,
+      life: lifeMin + Math.random() * (lifeMax - lifeMin)
+    });
+  }
+}
+
+function runConfettiLoop(ts) {
+  const canvas = document.getElementById("confettiCanvas");
+  if (!canvas) {
+    confettiRafId = null;
+    return;
   }
 
-  clearTimeout(layer._cleanupTimer);
-  layer._cleanupTimer = setTimeout(() => {
-    layer.innerHTML = "";
-  }, 2400);
+  const { ctx, w, h } = resizeConfettiCanvas(canvas);
+  if (!ctx) {
+    confettiRafId = null;
+    return;
+  }
+
+  const dt = confettiLastTs ? Math.min(0.04, Math.max(0.004, (ts - confettiLastTs) / 1000)) : 0.016;
+  confettiLastTs = ts;
+
+  ctx.clearRect(0, 0, w, h);
+
+  const nextAlive = [];
+  for (let i = 0; i < confettiParticles.length; i++) {
+    const p = confettiParticles[i];
+    p.age += dt;
+    if (p.age >= p.life || p.y > h + 40) continue;
+
+    const dragPow = Math.pow(p.drag, dt * 60);
+    p.vx *= dragPow;
+    p.vy = p.vy * dragPow + p.gravity * dt;
+    p.wobblePhase += p.wobbleSpeed * dt;
+    p.tiltPhase += p.tiltSpeed * dt;
+    p.rot += p.rotSpeed * dt;
+
+    p.x += (p.vx + Math.sin(p.wobblePhase) * p.wobbleAmp) * dt;
+    p.y += p.vy * dt;
+
+    const lifeRatio = p.age / p.life;
+    const alpha = lifeRatio < 0.72 ? 1 : Math.max(0, 1 - (lifeRatio - 0.72) / 0.28);
+    const tiltScale = Math.max(0.18, Math.abs(Math.cos(p.tiltPhase)));
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.scale(1, tiltScale);
+    ctx.fillStyle = p.color;
+
+    if (p.shape === "circle") {
+      ctx.beginPath();
+      ctx.arc(0, 0, p.size * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.shape === "diamond") {
+      const r = p.size * 0.56;
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r * 0.75, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r * 0.75, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else if (p.shape === "clover") {
+      drawCloverShape(ctx, p.size * 0.62);
+    } else {
+      const pw = p.size;
+      const ph = p.size * p.aspect;
+      ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+    }
+
+    ctx.restore();
+    nextAlive.push(p);
+  }
+
+  confettiParticles = nextAlive;
+
+  if (confettiParticles.length > 0) {
+    confettiRafId = requestAnimationFrame(runConfettiLoop);
+  } else {
+    ctx.clearRect(0, 0, w, h);
+    confettiRafId = null;
+    confettiLastTs = 0;
+  }
+}
+
+export function stopConfetti() {
+  confettiWaveTimers.forEach((id) => clearTimeout(id));
+  confettiWaveTimers = [];
+  if (confettiRafId !== null) {
+    cancelAnimationFrame(confettiRafId);
+    confettiRafId = null;
+  }
+  confettiParticles = [];
+  confettiLastTs = 0;
+
+  const canvas = document.getElementById("confettiCanvas");
+  if (canvas) {
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+}
+
+export function triggerConfetti(mode = "burst") {
+  const canvas = document.getElementById("confettiCanvas");
+  if (!canvas) return;
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  const { w, h } = resizeConfettiCanvas(canvas);
+  const startLoop = () => {
+    if (confettiRafId === null) {
+      confettiLastTs = 0;
+      confettiRafId = requestAnimationFrame(runConfettiLoop);
+    }
+  };
+
+  if (mode === "finale") {
+    // Clear any leftover timers before starting a fresh 2-wave finale celebration
+    confettiWaveTimers.forEach((id) => clearTimeout(id));
+    confettiWaveTimers = [];
+
+    // Wave 1: Left & right upward side cannons + vibrant top shower
+    spawnConfettiBurst(w * 0.08, h * 0.68, 26, {
+      angleMin: -Math.PI * 0.44,
+      angleMax: -Math.PI * 0.16,
+      speedMin: 460,
+      speedMax: 860,
+      spreadY: 36,
+      gravity: 860,
+      lifeMin: 2.3,
+      lifeMax: 3.4
+    });
+    spawnConfettiBurst(w * 0.92, h * 0.68, 26, {
+      angleMin: -Math.PI * 0.84,
+      angleMax: -Math.PI * 0.56,
+      speedMin: 460,
+      speedMax: 860,
+      spreadY: 36,
+      gravity: 860,
+      lifeMin: 2.3,
+      lifeMax: 3.4
+    });
+    spawnConfettiBurst(w * 0.5, -14, 24, {
+      angleMin: Math.PI * 0.25,
+      angleMax: Math.PI * 0.75,
+      speedMin: 90,
+      speedMax: 240,
+      spreadX: w * 0.86,
+      gravity: 560,
+      lifeMin: 2.5,
+      lifeMax: 3.7
+    });
+    startLoop();
+
+    // Wave 2: Celebratory shimmer cascade right as the final score finishes counting up
+    const wave2 = setTimeout(() => {
+      if (state.screen !== "screenGameOver") return;
+      const dims = resizeConfettiCanvas(canvas);
+      spawnConfettiBurst(dims.w * 0.25, -12, 18, {
+        angleMin: Math.PI * 0.3,
+        angleMax: Math.PI * 0.7,
+        speedMin: 110,
+        speedMax: 260,
+        spreadX: dims.w * 0.44,
+        gravity: 520,
+        lifeMin: 2.2,
+        lifeMax: 3.3
+      });
+      spawnConfettiBurst(dims.w * 0.75, -12, 18, {
+        angleMin: Math.PI * 0.3,
+        angleMax: Math.PI * 0.7,
+        speedMin: 110,
+        speedMax: 260,
+        spreadX: dims.w * 0.44,
+        gravity: 520,
+        lifeMin: 2.2,
+        lifeMax: 3.3
+      });
+      startLoop();
+    }, 520);
+    confettiWaveTimers.push(wave2);
+    return;
+  }
+
+  // Standard crisp celebratory burst (Attempt 1 triumph / Trophy tap)
+  spawnConfettiBurst(w * 0.14, h * 0.62, 16, {
+    angleMin: -Math.PI * 0.45,
+    angleMax: -Math.PI * 0.18,
+    speedMin: 420,
+    speedMax: 760,
+    gravity: 900,
+    lifeMin: 1.8,
+    lifeMax: 2.7
+  });
+  spawnConfettiBurst(w * 0.86, h * 0.62, 16, {
+    angleMin: -Math.PI * 0.82,
+    angleMax: -Math.PI * 0.55,
+    speedMin: 420,
+    speedMax: 760,
+    gravity: 900,
+    lifeMin: 1.8,
+    lifeMax: 2.7
+  });
+  spawnConfettiBurst(w * 0.5, -12, 16, {
+    angleMin: Math.PI * 0.28,
+    angleMax: Math.PI * 0.72,
+    speedMin: 80,
+    speedMax: 220,
+    spreadX: w * 0.76,
+    gravity: 580,
+    lifeMin: 1.9,
+    lifeMax: 2.9
+  });
+  startLoop();
 }
 
 export function switchScreen(screenId, options = {}) {
   const { animate = true } = options;
   const prevScreenId = state.screen;
+
+  // Cancel any active inline player editing or hold-to-unlock state before changing screens
+  if (prevScreenId === "screenSetupPlayers" && screenId !== "screenSetupPlayers") {
+    cancelEditingPlayer();
+  }
+  resetLeaderHoldUnlock();
+
+  if (prevScreenId === "screenGameOver" && screenId !== "screenGameOver") {
+    stopConfetti();
+    cancelGameOverScoreAnimation();
+  }
 
   // Close overlay sheets/modals before switching screens
   if (isClueEditorOpen()) closeClueEditor();
@@ -250,15 +540,17 @@ export function switchScreen(screenId, options = {}) {
     startTeamGuessingPhase();
   }
 
-  if (screenId === "screenGameOver" && animate) {
-    triggerConfetti();
+  const shouldAnimateGameOver = screenId === "screenGameOver" && animate;
+  renderCurrentScreen({ animateGameOver: shouldAnimateGameOver });
+
+  if (shouldAnimateGameOver) {
+    triggerConfetti("finale");
   }
 
-  renderCurrentScreen();
   scheduleSmartTextFit(document, state.smartTextFit !== false);
 }
 
-export function renderCurrentScreen() {
+export function renderCurrentScreen(options = {}) {
   const s = state.screen;
 
   if (SETUP_SCREENS.has(s)) {
@@ -274,7 +566,7 @@ export function renderCurrentScreen() {
   } else if (s === "screenSummary") {
     renderSummaryScreen();
   } else if (s === "screenGameOver") {
-    renderGameOverScreen();
+    renderGameOverScreen({ animate: Boolean(options.animateGameOver) });
   }
 }
 
@@ -383,9 +675,11 @@ export function setupRound(roundIndex) {
 function getTeamCallbacks() {
   return {
     showAttemptModal,
-    onCelebrate: triggerConfetti,
+    onCelebrate: () => triggerConfetti("burst"),
     onFinished: () => switchScreen("screenSummary"),
     onBlitzGameOver: () => {
+      sounds.fanfare();
+      haptics.fanfare();
       recordActiveRoundToHistory();
       switchScreen("screenGameOver");
     }
@@ -484,18 +778,24 @@ export function syncSettingsModalUI() {
   if (btnRu) btnRu.classList.toggle("active", state.lang !== "en");
   if (btnEn) btnEn.classList.toggle("active", state.lang === "en");
 
-  // Display, Card Style & Table Layout controls
-  const btnSmartText = document.getElementById("btnToggleSmartText");
-  if (btnSmartText) {
-    const smartOn = state.smartTextFit !== false;
-    btnSmartText.classList.toggle("active", smartOn);
-    btnSmartText.setAttribute("aria-checked", smartOn ? "true" : "false");
-  }
+  // Display, Card Style & Table Layout controls (Quick Settings + Game Modes Step 2)
+  const smartOn = state.smartTextFit !== false;
+  ["btnToggleSmartText", "btnModeToggleSmartText"].forEach((id) => {
+    const btnSmart = document.getElementById(id);
+    if (btnSmart) {
+      btnSmart.classList.toggle("active", smartOn);
+      btnSmart.setAttribute("aria-checked", smartOn ? "true" : "false");
+    }
+  });
 
-  const btnStyleClassic = document.getElementById("btnCardStyleClassic");
-  const btnStyleDigital = document.getElementById("btnCardStyleDigital");
-  if (btnStyleClassic) btnStyleClassic.classList.toggle("active", state.cardStyle !== "digital");
-  if (btnStyleDigital) btnStyleDigital.classList.toggle("active", state.cardStyle === "digital");
+  ["btnCardStyleClassic", "btnModeCardStyleClassic"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("active", state.cardStyle !== "digital");
+  });
+  ["btnCardStyleDigital", "btnModeCardStyleDigital"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("active", state.cardStyle === "digital");
+  });
 
   const activeLayout = VALID_TABLE_LAYOUTS.includes(state.tableLayout) ? state.tableLayout : "classic";
   document.querySelectorAll(".layout-opt-card[data-table-layout]").forEach((btn) => {
@@ -636,6 +936,13 @@ export function updateLanguageUI() {
   setText("btnBlitz600", t.timerOpt10m);
   setText("btnBlitz900", t.timerOpt15m);
 
+  // Step 2: Card Style & Smart Text Fit controls
+  setText("txtModeCardStyleLabel", t.cardStyleLabel);
+  setText("btnModeCardStyleClassic", t.cardStyleClassic);
+  setText("btnModeCardStyleDigital", t.cardStyleDigital);
+  setText("txtModeSmartTextLabel", t.smartTextFitLabel);
+  setText("txtModeSmartTextSub", t.smartTextFitShort);
+
   // Step 3: Decks
   setText("txtDeckSelectHeader", t.deckSelectHeader);
   setText("txtResetDeckBtn", t.btnResetDeck);
@@ -649,6 +956,7 @@ export function updateLanguageUI() {
   // Leader Intro
   setText("txtLeaderAttention", t.leaderAttention);
   setText("txtOpenMyClover", t.btnOpenMyClover);
+  setText("txtHoldToOpenHint", t.holdToOpenHint);
   setText("txtLeaderPassTitle", t.passPhoneToLeader);
 
   // Leader Writing & Focus Clue Sheet
@@ -954,15 +1262,18 @@ export function setupEventListeners() {
     scheduleSmartTextFit(document, state.smartTextFit !== false);
   };
 
-  const btnToggleSmartText = document.getElementById("btnToggleSmartText");
-  if (btnToggleSmartText) {
-    btnToggleSmartText.addEventListener("click", () => {
+  const bindSmartTextBtn = (btnId) => {
+    const el = document.getElementById(btnId);
+    if (!el) return;
+    el.addEventListener("click", () => {
       sounds.tap();
       haptics.tap();
       state.smartTextFit = state.smartTextFit === false;
       applyDisplayChange();
     });
-  }
+  };
+  bindSmartTextBtn("btnToggleSmartText");
+  bindSmartTextBtn("btnModeToggleSmartText");
 
   const bindCardStyleBtn = (btnId, styleName) => {
     const el = document.getElementById(btnId);
@@ -977,6 +1288,8 @@ export function setupEventListeners() {
   };
   bindCardStyleBtn("btnCardStyleClassic", "classic");
   bindCardStyleBtn("btnCardStyleDigital", "digital");
+  bindCardStyleBtn("btnModeCardStyleClassic", "classic");
+  bindCardStyleBtn("btnModeCardStyleDigital", "digital");
 
   document.querySelectorAll(".layout-opt-card[data-table-layout]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1266,14 +1579,58 @@ export function setupEventListeners() {
     });
   }
 
-  // Delete player or select 1st leader
+  // Click-to-edit player name, delete player, or select 1st leader
   const playersList = document.getElementById("playersListContainer");
   if (playersList) {
+    // Prevent blur race when tapping the inline confirm button (✓)
+    playersList.addEventListener("pointerdown", (e) => {
+      if (e.target.closest('[data-action="save-player-name"]')) {
+        e.preventDefault();
+      }
+    });
+
     playersList.addEventListener("click", (e) => {
+      const btnSave = e.target.closest('[data-action="save-player-name"]');
+      if (btnSave) {
+        e.stopPropagation();
+        const idx = parseInt(btnSave.getAttribute("data-idx"), 10);
+        const input = playersList.querySelector(`.player-name-input[data-idx="${idx}"]`);
+        if (!Number.isNaN(idx) && input) {
+          sounds.tap();
+          haptics.tap();
+          commitEditingPlayer(idx, input.value);
+        }
+        return;
+      }
+
+      if (e.target.closest(".player-name-input")) {
+        e.stopPropagation();
+        return;
+      }
+
+      const btnEdit = e.target.closest('[data-action="edit-player"]');
+      if (btnEdit) {
+        e.stopPropagation();
+        const idx = parseInt(btnEdit.getAttribute("data-idx"), 10);
+        if (!Number.isNaN(idx)) {
+          const prevIdx = getEditingPlayerIndex();
+          if (prevIdx !== null && prevIdx !== idx) {
+            const prevInput = playersList.querySelector(`.player-name-input[data-idx="${prevIdx}"]`);
+            commitEditingPlayer(prevIdx, prevInput ? prevInput.value : state.players[prevIdx]);
+          }
+          sounds.tap();
+          haptics.tap();
+          startEditingPlayer(idx);
+        }
+        return;
+      }
+
       const btnDel = e.target.closest('[data-action="delete-player"]');
       if (btnDel) {
+        e.stopPropagation();
         const idx = parseInt(btnDel.getAttribute("data-idx"), 10);
         if (state.players.length > 2 && !Number.isNaN(idx)) {
+          cancelEditingPlayer();
           sounds.tap();
           haptics.tap();
           state.players.splice(idx, 1);
@@ -1292,6 +1649,7 @@ export function setupEventListeners() {
       const playerRow = e.target.closest('[data-action="set-leader"]');
       if (playerRow) {
         const idx = parseInt(playerRow.getAttribute("data-idx"), 10);
+        if (getEditingPlayerIndex() === idx) return;
         if (!Number.isNaN(idx) && idx >= 0 && idx < state.players.length && state.firstLeaderIndex !== idx) {
           sounds.tap();
           haptics.tap();
@@ -1301,15 +1659,222 @@ export function setupEventListeners() {
         }
       }
     });
+
+    playersList.addEventListener("keydown", (e) => {
+      const input = e.target.closest(".player-name-input");
+      if (!input) return;
+      const idx = parseInt(input.getAttribute("data-idx"), 10);
+      if (e.key === "Enter") {
+        e.preventDefault();
+        sounds.tap();
+        haptics.tap();
+        commitEditingPlayer(idx, input.value);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        sounds.tap();
+        cancelEditingPlayer();
+      }
+    });
+
+    playersList.addEventListener("focusout", (e) => {
+      const input = e.target.closest(".player-name-input");
+      if (!input) return;
+      const idx = parseInt(input.getAttribute("data-idx"), 10);
+      if (!Number.isNaN(idx) && getEditingPlayerIndex() === idx) {
+        commitEditingPlayer(idx, input.value);
+      }
+    });
   }
 
-  // Leader Intro: Unlock Clover
+  // Leader Intro: Press-and-Hold to Unlock Clover (prevents accidental peeks when passing phone)
   const btnUnlock = document.getElementById("btnUnlockLeader");
   if (btnUnlock) {
-    btnUnlock.addEventListener("click", () => {
+    const HOLD_DURATION_MS = 780;
+    const RING_CIRCUMFERENCE = 2 * Math.PI * 11;
+    const ringProgressEl = btnUnlock.querySelector(".hold-ring-progress");
+    const hintEl = document.getElementById("txtHoldToOpenHint");
+
+    let holdRafId = null;
+    let holdStartTs = 0;
+    let activePointerId = null;
+    let activeKeyHold = false;
+    let isUnlocked = false;
+    let midTickFired = false;
+    let nudgeTimer = null;
+    let unlockTimeout = null;
+
+    const setHoldVisual = (ratio) => {
+      const clamped = Math.max(0, Math.min(1, ratio));
+      btnUnlock.style.setProperty("--hold-progress", clamped.toFixed(4));
+      if (ringProgressEl) {
+        ringProgressEl.style.strokeDasharray = `${RING_CIRCUMFERENCE.toFixed(2)}`;
+        ringProgressEl.style.strokeDashoffset = `${(RING_CIRCUMFERENCE * (1 - clamped)).toFixed(2)}`;
+      }
+    };
+
+    const clearNudge = () => {
+      clearTimeout(nudgeTimer);
+      nudgeTimer = null;
+      btnUnlock.classList.remove("is-nudged");
+      if (hintEl) {
+        hintEl.classList.remove("is-nudge");
+        hintEl.textContent = getT().holdToOpenHint;
+      }
+    };
+
+    const showShortTapNudge = () => {
+      clearTimeout(nudgeTimer);
+      btnUnlock.classList.remove("is-nudged");
+      void btnUnlock.offsetWidth;
+      btnUnlock.classList.add("is-nudged");
+      if (hintEl) {
+        hintEl.textContent = getT().holdToOpenNudge;
+        hintEl.classList.add("is-nudge");
+      }
+      nudgeTimer = setTimeout(clearNudge, 1600);
+    };
+
+    const stopHold = (withNudge = false) => {
+      if (holdRafId !== null) {
+        cancelAnimationFrame(holdRafId);
+        holdRafId = null;
+      }
+      clearTimeout(unlockTimeout);
+      unlockTimeout = null;
+
+      const elapsed = holdStartTs ? performance.now() - holdStartTs : 0;
+      activePointerId = null;
+      activeKeyHold = false;
+      holdStartTs = 0;
+      midTickFired = false;
+      btnUnlock.classList.remove("is-holding", "is-complete");
+      setHoldVisual(0);
+
+      if (withNudge && !isUnlocked && elapsed > 0 && elapsed < HOLD_DURATION_MS) {
+        showShortTapNudge();
+      }
+    };
+
+    resetLeaderHoldUnlock = () => {
+      isUnlocked = false;
+      stopHold(false);
+      clearNudge();
+    };
+
+    const completeHoldUnlock = () => {
+      if (isUnlocked) return;
+      isUnlocked = true;
+      if (holdRafId !== null) {
+        cancelAnimationFrame(holdRafId);
+        holdRafId = null;
+      }
+      setHoldVisual(1);
+      btnUnlock.classList.remove("is-holding");
+      btnUnlock.classList.add("is-complete");
+      sounds.place();
+      haptics.place();
+
+      unlockTimeout = setTimeout(() => {
+        btnUnlock.classList.remove("is-complete");
+        setHoldVisual(0);
+        isUnlocked = false;
+        switchScreen("screenLeaderWriting");
+      }, 95);
+    };
+
+    const tickHold = (now) => {
+      if (!holdStartTs || isUnlocked) return;
+      const elapsed = now - holdStartTs;
+      const progress = Math.min(1, elapsed / HOLD_DURATION_MS);
+      setHoldVisual(progress);
+
+      if (!midTickFired && progress >= 0.5) {
+        midTickFired = true;
+        haptics.tap();
+      }
+
+      if (progress >= 1) {
+        completeHoldUnlock();
+        return;
+      }
+      holdRafId = requestAnimationFrame(tickHold);
+    };
+
+    const beginHold = () => {
+      if (isUnlocked || holdStartTs) return;
+      clearNudge();
+      sounds.init();
       sounds.tap();
       haptics.tap();
-      switchScreen("screenLeaderWriting");
+      holdStartTs = performance.now();
+      midTickFired = false;
+      btnUnlock.classList.add("is-holding");
+      setHoldVisual(0.02);
+      holdRafId = requestAnimationFrame(tickHold);
+    };
+
+    setHoldVisual(0);
+
+    btnUnlock.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+    });
+
+    btnUnlock.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (activePointerId !== null || activeKeyHold) return;
+      activePointerId = e.pointerId;
+      try {
+        btnUnlock.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      beginHold();
+    });
+
+    btnUnlock.addEventListener("pointermove", (e) => {
+      if (activePointerId === null || e.pointerId !== activePointerId || isUnlocked) return;
+      const rect = btnUnlock.getBoundingClientRect();
+      const pad = 44;
+      const outside =
+        e.clientX < rect.left - pad ||
+        e.clientX > rect.right + pad ||
+        e.clientY < rect.top - pad ||
+        e.clientY > rect.bottom + pad;
+      if (outside) {
+        stopHold(false);
+      }
+    });
+
+    const onPointerRelease = (e) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      try {
+        btnUnlock.releasePointerCapture(e.pointerId);
+      } catch (_) {}
+      if (!isUnlocked) {
+        stopHold(e.type === "pointerup");
+      }
+    };
+    btnUnlock.addEventListener("pointerup", onPointerRelease);
+    btnUnlock.addEventListener("pointercancel", onPointerRelease);
+
+    btnUnlock.addEventListener("keydown", (e) => {
+      if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+        e.preventDefault();
+        if (activePointerId !== null || activeKeyHold) return;
+        activeKeyHold = true;
+        beginHold();
+      }
+    });
+
+    btnUnlock.addEventListener("keyup", (e) => {
+      if (activeKeyHold && (e.key === " " || e.key === "Enter")) {
+        e.preventDefault();
+        if (!isUnlocked) stopHold(true);
+      }
+    });
+
+    btnUnlock.addEventListener("blur", () => {
+      if (!isUnlocked && (activePointerId !== null || activeKeyHold)) {
+        stopHold(false);
+      }
     });
   }
 
@@ -1836,6 +2401,16 @@ export function setupEventListeners() {
       clearSavedMatchState();
       saveState();
       switchScreen("screenSetupPlayers");
+    });
+  }
+
+  // Game Over: Tapping trophy icon fires a celebratory confetti replay
+  const iconGameOver = document.getElementById("iconGameOver");
+  if (iconGameOver) {
+    iconGameOver.addEventListener("click", () => {
+      sounds.tap();
+      haptics.tap();
+      triggerConfetti("burst");
     });
   }
 

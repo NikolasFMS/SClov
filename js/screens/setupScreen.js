@@ -14,9 +14,47 @@ import { state, saveState, getT } from "../state.js";
 import { escapeHtml } from "../components/cardRenderer.js";
 
 let deckSearchQuery = "";
+let editingPlayerIndex = null;
 
 export function setDeckSearchQuery(query) {
   deckSearchQuery = String(query || "").trim().toLowerCase();
+}
+
+export function getEditingPlayerIndex() {
+  return editingPlayerIndex;
+}
+
+export function startEditingPlayer(idx) {
+  if (typeof idx !== "number" || idx < 0 || idx >= state.players.length) return;
+  editingPlayerIndex = idx;
+  renderSetupScreen();
+  const input = document.querySelector(`.player-name-input[data-idx="${idx}"]`);
+  if (input) {
+    input.focus();
+    try {
+      input.select();
+    } catch (_) {}
+  }
+}
+
+export function commitEditingPlayer(idx, rawValue) {
+  if (editingPlayerIndex !== idx) return false;
+  const trimmed = String(rawValue || "").trim().slice(0, 20);
+  editingPlayerIndex = null;
+  if (trimmed && typeof idx === "number" && idx >= 0 && idx < state.players.length) {
+    if (state.players[idx] !== trimmed) {
+      state.players[idx] = trimmed;
+      saveState();
+    }
+  }
+  renderSetupScreen();
+  return true;
+}
+
+export function cancelEditingPlayer() {
+  if (editingPlayerIndex === null) return;
+  editingPlayerIndex = null;
+  renderSetupScreen();
 }
 
 function getModeTitle(mode, t) {
@@ -242,6 +280,19 @@ export function renderSetupScreen() {
     btn.classList.toggle("active", val === state.blitzDuration);
   });
 
+  // 4b. Card Style & Smart Text Fit inside Game Modes step (synced with Quick Settings)
+  const btnModeClassic = document.getElementById("btnModeCardStyleClassic");
+  const btnModeDigital = document.getElementById("btnModeCardStyleDigital");
+  if (btnModeClassic) btnModeClassic.classList.toggle("active", state.cardStyle !== "digital");
+  if (btnModeDigital) btnModeDigital.classList.toggle("active", state.cardStyle === "digital");
+
+  const btnModeSmart = document.getElementById("btnModeToggleSmartText");
+  if (btnModeSmart) {
+    const smartOn = state.smartTextFit !== false;
+    btnModeSmart.classList.toggle("active", smartOn);
+    btnModeSmart.setAttribute("aria-checked", smartOn ? "true" : "false");
+  }
+
   // 5. Rounds & Players (Step 1)
   const isMarathon = state.gameMode === "marathon";
   const roundsWrap = document.getElementById("roundsOptionsWrap");
@@ -257,6 +308,10 @@ export function renderSetupScreen() {
     btn.classList.toggle("active", val === state.roundsPerPlayer);
   });
 
+  if (editingPlayerIndex !== null && (editingPlayerIndex < 0 || editingPlayerIndex >= state.players.length)) {
+    editingPlayerIndex = null;
+  }
+
   const container = document.getElementById("playersListContainer");
   if (container) {
     const firstLeaderIdx =
@@ -269,15 +324,38 @@ export function renderSetupScreen() {
     container.innerHTML = state.players
       .map((name, idx) => {
         const isFirstLeader = idx === firstLeaderIdx;
+        const isEditing = editingPlayerIndex === idx;
         return `
-        <div class="player-row ${isFirstLeader ? "player-row--leader" : ""}" data-action="set-leader" data-idx="${idx}" title="${isFirstLeader ? escapeHtml(t.firstLeaderBadge) : escapeHtml(t.setFirstLeaderTooltip)}">
+        <div class="player-row ${isFirstLeader ? "player-row--leader" : ""} ${isEditing ? "player-row--editing" : ""}" data-action="set-leader" data-idx="${idx}" title="${isFirstLeader ? escapeHtml(t.firstLeaderBadge) : escapeHtml(t.setFirstLeaderTooltip)}">
           <div class="player-info">
-            <div class="player-num">${idx + 1}</div>
-            <span class="player-name">${escapeHtml(name)}</span>
-            ${isFirstLeader ? `<span class="player-leader-tag">${escapeHtml(t.firstLeaderBadge)}</span>` : ""}
+            <button type="button" class="player-num" data-action="set-leader" data-idx="${idx}" title="${isFirstLeader ? escapeHtml(t.firstLeaderBadge) : escapeHtml(t.setFirstLeaderTooltip)}" aria-label="${escapeHtml(t.setFirstLeaderTooltip)}">${idx + 1}</button>
+            ${
+              isEditing
+                ? `<div class="player-name-edit-wrap">
+                    <input
+                      type="text"
+                      class="player-name-input"
+                      data-idx="${idx}"
+                      value="${escapeHtml(name)}"
+                      maxlength="20"
+                      autocomplete="off"
+                      enterkeyhint="done"
+                      aria-label="${escapeHtml(t.editPlayerTooltip)}"
+                    />
+                    <button type="button" class="btn-save-player" data-action="save-player-name" data-idx="${idx}" title="${escapeHtml(t.savePlayerTooltip)}" aria-label="${escapeHtml(t.savePlayerTooltip)}">✓</button>
+                  </div>`
+                : `<button type="button" class="player-name-btn" data-action="edit-player" data-idx="${idx}" title="${escapeHtml(t.editPlayerTooltip)}" aria-label="${escapeHtml(t.editPlayerTooltip)}: ${escapeHtml(name)}">
+                    <span class="player-name">${escapeHtml(name)}</span>
+                    <svg class="player-edit-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 20h4.2l10-10a1.5 1.5 0 0 0 0-2.1l-2.1-2.1a1.5 1.5 0 0 0-2.1 0l-10 10V20z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" fill="none" />
+                      <path d="M12.5 7.5l4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" fill="none" />
+                    </svg>
+                  </button>`
+            }
+            ${isFirstLeader && !isEditing ? `<span class="player-leader-tag">${escapeHtml(t.firstLeaderBadge)}</span>` : ""}
           </div>
           ${
-            state.players.length > 2
+            state.players.length > 2 && !isEditing
               ? `<button type="button" class="btn-del-player" data-action="delete-player" data-idx="${idx}" title="${escapeHtml(t.deletePlayerTooltip)}" aria-label="${escapeHtml(t.deletePlayerTooltip)}">✕</button>`
               : ""
           }

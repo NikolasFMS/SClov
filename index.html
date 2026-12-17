@@ -177,7 +177,7 @@
 
           <div class="wizard-body wizard-body--flex">
             <div class="wizard-hint-line" id="txtLeaderTapHint">
-              Нажмите на игрока, чтобы выбрать 1-го ведущего
+              Нажмите на имя, чтобы изменить · На номер — выбрать 1-го ведущего
             </div>
 
             <div id="playersListContainer" class="players-list scroll-area"></div>
@@ -287,6 +287,33 @@
                 <button type="button" class="btn-timer-opt btn-blitz-opt" data-blitz="900" id="btnBlitz900">15 мин</button>
               </div>
             </div>
+
+            <!-- Card Style Selector (Synced with Quick Settings) -->
+            <div class="setting-panel-block">
+              <div class="setting-panel-title" id="txtModeCardStyleLabel">Стиль карточек</div>
+              <div class="segmented-control" role="group" aria-labelledby="txtModeCardStyleLabel">
+                <button type="button" id="btnModeCardStyleClassic" class="segmented-btn active">Бумажные (4 грани)</button>
+                <button type="button" id="btnModeCardStyleDigital" class="segmented-btn">Цифровые (гориз.)</button>
+              </div>
+            </div>
+
+            <!-- Smart Auto-Fit Text Toggle (Synced with Quick Settings) -->
+            <div class="setting-panel-row">
+              <div class="setting-panel-info">
+                <span class="setting-panel-title" id="txtModeSmartTextLabel">Умный размер текста</span>
+                <span class="setting-panel-sub" id="txtModeSmartTextSub">Подбирает шрифт под длину слова</span>
+              </div>
+              <button
+                type="button"
+                id="btnModeToggleSmartText"
+                class="toggle-switch active"
+                role="switch"
+                aria-checked="true"
+                aria-labelledby="txtModeSmartTextLabel"
+              >
+                <span class="toggle-knob"></span>
+              </button>
+            </div>
           </div>
 
           <div class="screen-footer-dock screen-footer-dock--split">
@@ -387,9 +414,26 @@
             </div>
           </div>
 
-          <div class="screen-footer-dock">
-            <button type="button" id="btnUnlockLeader" class="btn-action-primary btn-action-hero">
-              <span id="txtOpenMyClover">Открыть мой клевер</span>
+          <div class="screen-footer-dock screen-footer-dock--hold">
+            <div id="txtHoldToOpenHint" class="hold-hint-text">Зажмите кнопку — защита от случайного открытия</div>
+            <button
+              type="button"
+              id="btnUnlockLeader"
+              class="btn-action-primary btn-action-hero btn-hold-unlock"
+              aria-describedby="txtHoldToOpenHint"
+            >
+              <span class="hold-unlock-fill" aria-hidden="true"></span>
+              <span class="hold-unlock-content">
+                <svg class="hold-ring-svg" viewBox="0 0 28 28" aria-hidden="true">
+                  <circle class="hold-ring-track" cx="14" cy="14" r="11" />
+                  <circle class="hold-ring-progress" cx="14" cy="14" r="11" />
+                  <path
+                    class="hold-ring-lock"
+                    d="M11 13v-1.8a3 3 0 0 1 6 0V13h.8a1.2 1.2 0 0 1 1.2 1.2v4.6a1.2 1.2 0 0 1-1.2 1.2h-7.6A1.2 1.2 0 0 1 9 18.8v-4.6A1.2 1.2 0 0 1 10.2 13H11zm1.5 0h3v-1.8a1.5 1.5 0 0 0-3 0V13z"
+                  />
+                </svg>
+                <span id="txtOpenMyClover">Удерживайте, чтобы открыть</span>
+              </span>
             </button>
           </div>
         </section>
@@ -729,7 +773,9 @@
     </div>
 
     <!-- Celebratory Confetti Layer -->
-    <div id="confettiLayer" class="confetti-layer" aria-hidden="true"></div>
+    <div id="confettiLayer" class="confetti-layer" aria-hidden="true">
+      <canvas id="confettiCanvas" class="confetti-canvas"></canvas>
+    </div>
 
     <!-- ==================================================================
          MODAL: LEADER CLUE FOCUS SHEET (Mobile-Keyboard Friendly!)
